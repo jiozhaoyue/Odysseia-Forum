@@ -5,10 +5,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async
 from sqlmodel import Column, Integer, MetaData, SQLModel, Table, Text, text
 
 from shared.fts5_tokenizer import register_jieba_tokenizer
+from shared.paths import get_db_path
 
 # 确保表被导入，以便 SQLModel.metadata.create_all 能够工作
 
-DB_PATH = "data/database.db"
+DB_PATH = str(get_db_path())
 DATABASE_URL = f"sqlite+aiosqlite:///{DB_PATH}"
 
 async_engine = create_async_engine(

@@ -180,12 +180,20 @@ cython_debug/
 .cursorignore
 .cursorindexingignore
 
-# 忽略运行文件
+# 忽略运行文件（代码与数据严格分离）
 
 .roo/
 config.json
+config.local.json
+.env.local
 *.db
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
 data/
+raw/
+attachments/
 temp/
 webpage/index.json
 webpage/node_modules/
