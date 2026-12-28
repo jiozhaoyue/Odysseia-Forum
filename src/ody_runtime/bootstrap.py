@@ -9,11 +9,15 @@ from typing import Any
 from ody_adapters.auth.api_token import ApiTokenAuthProvider
 from ody_adapters.auth.none import AnonymousAuthProvider
 from ody_adapters.media.local_disk import LocalDiskMediaCacheAdapter
+from ody_adapters.queue.postgres_queue import PostgresJobQueueAdapter
 from ody_adapters.queue.sqlite_queue import SQLiteJobQueueAdapter
+from ody_adapters.ratelimit.http_egress_proxy import HttpEgressProxyRateLimitAdapter
 from ody_adapters.ratelimit.inprocess import InProcessRateLimitAdapter
 from ody_adapters.ratelimit.local_coordinator import LocalCoordinatorRateLimitClient
+from ody_adapters.search.postgres_fts import PostgresFTSSearchAdapter
 from ody_adapters.search.sqlite_fts5 import SQLiteFTS5SearchAdapter
 from ody_adapters.source.discord_rest import DiscordReadOnlyRestClient
+from ody_adapters.storage.postgres import PostgresStorageAdapter
 from ody_adapters.storage.sqlite import SQLiteStorageAdapter
 from ody_adapters.tokenizer.cjk_bigram import CjkBigramTokenizer
 from ody_adapters.tokenizer.rjieba_tokenizer import RjiebaTokenizer
@@ -37,6 +41,14 @@ def register_builtin_adapters(registry: AdapterRegistry = default_registry) -> N
             read_only=read_only,
         ),
     )
+    registry.register(
+        "storage",
+        "postgres",
+        lambda settings, read_only=False: PostgresStorageAdapter(
+            settings.storage.dsn,
+            read_only=read_only,
+        ),
+    )
 
     registry.register(
         "search",
@@ -47,6 +59,14 @@ def register_builtin_adapters(registry: AdapterRegistry = default_registry) -> N
             busy_timeout_ms=settings.storage.busy_timeout_ms,
         ),
     )
+    registry.register(
+        "search",
+        "postgres_fts",
+        lambda settings, tokenizer: PostgresFTSSearchAdapter(
+            settings.storage.dsn,
+            tokenizer,
+        ),
+    )
 
     registry.register(
         "queue",
@@ -55,6 +75,11 @@ def register_builtin_adapters(registry: AdapterRegistry = default_registry) -> N
             resolve_queue_db_path(settings),
             busy_timeout_ms=settings.storage.busy_timeout_ms,
         ),
+    )
+    registry.register(
+        "queue",
+        "postgres_queue",
+        lambda settings: PostgresJobQueueAdapter(settings.storage.dsn),
     )
 
     registry.register(
@@ -73,6 +98,14 @@ def register_builtin_adapters(registry: AdapterRegistry = default_registry) -> N
         "ratelimit",
         "local_coordinator",
         lambda settings: LocalCoordinatorRateLimitClient(settings.ratelimit.coordinator_url),
+    )
+    registry.register(
+        "ratelimit",
+        "http_egress_proxy",
+        lambda settings: HttpEgressProxyRateLimitAdapter(
+            settings.ratelimit.egress_proxy_url,
+            max_inflight=settings.ratelimit.max_inflight,
+        ),
     )
 
     registry.register(
@@ -157,10 +190,16 @@ def build_discord_client(
         raise RuntimeError(
             f"Missing Discord bot token in environment variable {settings.source.bot_token_env}"
         )
+    api_base = (
+        f"{settings.ratelimit.egress_proxy_url.rstrip('/')}/api/v10"
+        if settings.ratelimit.adapter == "http_egress_proxy"
+        and settings.ratelimit.egress_proxy_url.strip()
+        else settings.source.discord_api_base
+    )
     return DiscordReadOnlyRestClient(
         bot_token=token or "mock-token",
         rate_limiter=rate_limiter,
-        api_base=settings.source.discord_api_base,
+        api_base=api_base,
         transport=transport,
         proxy_url=settings.source.proxy_url,
         timeout_s=settings.source.request_timeout_s,

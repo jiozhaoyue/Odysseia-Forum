@@ -1,14 +1,14 @@
 """Pure domain core for Odysseia headless indexer (zero I/O, zero driver imports)."""
 
 __all__ = [
-    "models",
-    "ports",
     "merge",
+    "models",
+    "paths",
+    "pngcard",
+    "ports",
+    "query_dsl",
     "ranking",
     "rebuild_parser",
-    "query_dsl",
-    "pngcard",
-    "paths",
-    "settings",
     "registry",
+    "settings",
 ]

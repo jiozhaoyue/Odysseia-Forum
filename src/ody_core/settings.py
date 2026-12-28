@@ -51,6 +51,7 @@ class RateLimitSettings(BaseModel):
 
     adapter: str = "inprocess"
     coordinator_url: str = "http://127.0.0.1:18771"
+    egress_proxy_url: str = ""
     global_rps: float = Field(default=3.0, gt=0)
     bucket_rps: float = Field(default=1.5, gt=0)
     max_inflight: int = Field(default=2, ge=1)
@@ -172,6 +173,16 @@ class AppSettings(BaseModel):
                 "storage.adapter='sqlite' with worker.procs > 1 requires storage.writer_mode='daemon' "
                 "to prevent SQLITE_BUSY write contention."
             )
+        if self.ratelimit.adapter == "http_egress_proxy" and not self.ratelimit.egress_proxy_url.strip():
+            errors.append(
+                "ratelimit.adapter='http_egress_proxy' requires ratelimit.egress_proxy_url to be set."
+            )
+        if self.storage.adapter == "postgres" and not self.storage.dsn.strip():
+            errors.append("storage.adapter='postgres' requires storage.dsn to be set.")
+        if self.queue.adapter == "postgres_queue" and not self.storage.dsn.strip():
+            errors.append("queue.adapter='postgres_queue' requires storage.dsn to be set.")
+        if self.search.adapter == "postgres_fts" and not self.storage.dsn.strip():
+            errors.append("search.adapter='postgres_fts' requires storage.dsn to be set.")
         if self.auth.adapter == "none" and self.api.host not in ("127.0.0.1", "localhost", "::1"):
             errors.append(
                 "auth.adapter='none' is only allowed on loopback hosts (127.0.0.1 / localhost / ::1)."

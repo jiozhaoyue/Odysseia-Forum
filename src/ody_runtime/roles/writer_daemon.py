@@ -74,7 +74,7 @@ def make_writer_server(
                         )
                         self._reply({"is_deleted": deleted})
                         return
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - HTTP boundary returns JSON 500
                 self._reply({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
             self._reply({"error": "not found"}, HTTPStatus.NOT_FOUND)

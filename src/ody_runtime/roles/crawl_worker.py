@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import socket
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ody_adapters.source.discord_rest import (
@@ -39,7 +39,7 @@ async def _ensure_author_cached(
 ) -> None:
     if not author_id:
         return
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if storage.get_author(author_id, now_iso=now.isoformat()) is not None:
         return
     try:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from ody_core.models import ChannelMappingRule
 
@@ -89,7 +89,7 @@ def parse_time_string(time_str: str | None, *, now: datetime | None = None) -> d
     abs_match = re.fullmatch(r"(\d{4})[\s/—．.\-]+(\d{1,2})[\s/—．.\-]+(\d{1,2})", text)
     if abs_match:
         year, month, day = map(int, abs_match.groups())
-        return datetime(year, month, day, tzinfo=timezone.utc)
+        return datetime(year, month, day, tzinfo=UTC)
 
     rel_match = re.fullmatch(r"([+-]?)\s*(\d+)\s*(d|day|天|w|week|周|星期|y|year|年)", text, re.IGNORECASE)
     if not rel_match:
@@ -105,7 +105,7 @@ def parse_time_string(time_str: str | None, *, now: datetime | None = None) -> d
     else:
         td = timedelta(days=delta * 365)
 
-    base = now.astimezone(timezone.utc) if now else datetime.now(timezone.utc)
+    base = now.astimezone(UTC) if now else datetime.now(UTC)
     target = base + td
     if sign != "+":
         return target.replace(hour=0, minute=0, second=0, microsecond=0)

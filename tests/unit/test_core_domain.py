@@ -8,7 +8,7 @@ import struct
 import tempfile
 import unittest
 import zlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ody_core.merge import merge_thread, record_missing_404
@@ -167,9 +167,9 @@ class CoreDomainTests(unittest.TestCase):
         with self.assertRaises(InvalidRangeFormat):
             parse_range_string("[200, 10]")
 
-        now = datetime(2026, 6, 10, 12, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 6, 10, 12, 0, tzinfo=UTC)
         self.assertEqual(
-            parse_time_string("-7d", now=now), datetime(2026, 6, 3, 0, 0, tzinfo=timezone.utc)
+            parse_time_string("-7d", now=now), datetime(2026, 6, 3, 0, 0, tzinfo=UTC)
         )
 
         eff_ch, real_inc, real_exc, vtags, ch2v = resolve_virtual_tags(
@@ -233,6 +233,14 @@ class CoreDomainTests(unittest.TestCase):
             env={"ODY_AUTH__ADAPTER": "none", "ODY_API__HOST": "0.0.0.0"},
         )
         self.assertTrue(any("loopback" in e for e in unsafe_auth.validate_runtime_safety()))
+
+        unsafe_pg = load_settings(
+            profile="balanced",
+            env={"ODY_STORAGE__ADAPTER": "postgres", "ODY_RATELIMIT__ADAPTER": "http_egress_proxy"},
+        )
+        pg_errs = unsafe_pg.validate_runtime_safety()
+        self.assertTrue(any("storage.dsn" in e for e in pg_errs))
+        self.assertTrue(any("egress_proxy_url" in e for e in pg_errs))
 
 
 if __name__ == "__main__":

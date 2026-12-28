@@ -1,7 +1,5 @@
 """Stateless FastAPI read-only application factory (zero globals, zero Bot Gateway)."""
 
-from __future__ import annotations
-
 import asyncio
 import time
 from pathlib import Path
@@ -99,19 +97,21 @@ def create_app(settings: AppSettings) -> Any:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
         return principal
 
+    auth_dep = Depends(require_principal)
+
     @app.get("/v1/health")
     async def health(request: Request) -> dict[str, Any]:
         return request.app.state.storage.health()
 
     @app.get("/v1/auth/me")
-    async def auth_me(principal: Any = Depends(require_principal)) -> dict[str, Any]:
+    async def auth_me(principal: Any = auth_dep) -> dict[str, Any]:
         return principal.model_dump()
 
     @app.get("/v1/meta/channels")
     async def meta_channels(
         request: Request,
         guild_id: str | None = Query(default=None),
-        _principal: Any = Depends(require_principal),
+        _principal: Any = auth_dep,
     ) -> list[dict[str, Any]]:
         channels = request.app.state.storage.list_channels(guild_id=guild_id)
         return [c.model_dump() for c in channels]
@@ -121,7 +121,7 @@ def create_app(settings: AppSettings) -> Any:
         request: Request,
         channel_id: str | None = Query(default=None),
         limit: int = Query(default=200, ge=1, le=1000),
-        _principal: Any = Depends(require_principal),
+        _principal: Any = auth_dep,
     ) -> dict[str, Any]:
         return {"tags": request.app.state.storage.list_tags(channel_id=channel_id, limit=limit)}
 
@@ -129,7 +129,7 @@ def create_app(settings: AppSettings) -> Any:
     async def search(
         query: SearchQuery,
         request: Request,
-        _principal: Any = Depends(require_principal),
+        _principal: Any = auth_dep,
     ) -> dict[str, Any]:
         result = request.app.state.search.search(
             query,
@@ -141,7 +141,7 @@ def create_app(settings: AppSettings) -> Any:
     async def thread_detail(
         thread_id: str,
         request: Request,
-        _principal: Any = Depends(require_principal),
+        _principal: Any = auth_dep,
     ) -> dict[str, Any]:
         detail = request.app.state.search.get_detail(thread_id)
         if detail is None:
@@ -152,7 +152,7 @@ def create_app(settings: AppSettings) -> Any:
     async def media_refresh(
         payload: dict[str, Any],
         request: Request,
-        _principal: Any = Depends(require_principal),
+        _principal: Any = auth_dep,
     ) -> dict[str, Any]:
         ids = [str(item.get("thread_id")) for item in (payload.get("items") or []) if item.get("thread_id")]
         results = await asyncio.gather(

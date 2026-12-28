@@ -72,7 +72,7 @@ def detect_rebuild_header(first_message_content: str) -> RebuildDetection:
             year, month, day, hour, minute = map(int, match_time.groups())
             tz_plus8 = datetime.timezone(datetime.timedelta(hours=8))
             dt = datetime.datetime(year, month, day, hour, minute, tzinfo=tz_plus8)
-            created_iso = dt.astimezone(datetime.timezone.utc).isoformat()
+            created_iso = dt.astimezone(datetime.UTC).isoformat()
         except ValueError:
             created_iso = None
 
@@ -121,7 +121,7 @@ def parse_discord_expiry_iso(url: str) -> str | None:
         if not ex_vals:
             return None
         epoch = int(ex_vals[0], 16)
-        return datetime.datetime.fromtimestamp(epoch, tz=datetime.timezone.utc).isoformat()
+        return datetime.datetime.fromtimestamp(epoch, tz=datetime.UTC).isoformat()
     except (ValueError, OSError, OverflowError):
         return None
 

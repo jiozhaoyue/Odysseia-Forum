@@ -11,7 +11,7 @@ synchronous = "NORMAL"
 adapter = "sqlite_fts5"
 
 [tokenizer]
-adapter = "cjk_bigram"
+adapter = "rjieba"
 
 [queue]
 adapter = "sqlite_queue"
@@ -21,6 +21,7 @@ max_attempts = 4
 [ratelimit]
 adapter = "local_coordinator"
 coordinator_url = "http://127.0.0.1:18771"
+egress_proxy_url = ""
 global_rps = 8.0
 bucket_rps = 3.0
 max_inflight = 4

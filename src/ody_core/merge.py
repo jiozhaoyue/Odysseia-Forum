@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ody_core.models import IngestEnvelope, TagRecord, ThreadRecord, utc_now_iso
@@ -72,7 +72,7 @@ def _parse_iso(ts: str | None) -> datetime | None:
     except ValueError:
         return None
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.replace(tzinfo=UTC)
     return dt
 
 
@@ -303,7 +303,7 @@ def record_missing_404(
 ) -> ThreadRecord:
     """Apply confirmed HTTP 404 observation. Never physically deletes metadata."""
     ts = observed_at or utc_now_iso()
-    dt = _parse_iso(ts) or datetime.now(timezone.utc)
+    dt = _parse_iso(ts) or datetime.now(UTC)
     next_check = (dt + timedelta(hours=max(1, recheck_after_hours))).isoformat()
     missing_count = existing.missing_count + 1
     is_deleted = existing.is_deleted or missing_count >= max(1, soft_delete_threshold)

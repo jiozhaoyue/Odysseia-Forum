@@ -8,7 +8,7 @@ from typing import Any
 
 from ody_adapters.source.discord_rest import DiscordReadOnlyRestClient
 from ody_core.models import utc_now_iso
-from ody_core.ports import JobQueueAdapter, StorageAdapter
+from ody_core.ports import JobQueueAdapter
 from ody_core.settings import AppSettings
 
 

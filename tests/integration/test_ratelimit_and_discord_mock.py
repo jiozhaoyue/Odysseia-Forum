@@ -20,9 +20,7 @@ from ody_adapters.ratelimit.local_coordinator import (
     make_coordinator_server,
 )
 from ody_adapters.source.discord_rest import (
-    DiscordNotFoundError,
     DiscordReadOnlyRestClient,
-    DiscordTransientError,
     HttpResponse,
 )
 from ody_adapters.storage.sqlite import SQLiteStorageAdapter
