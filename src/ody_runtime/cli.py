@@ -12,12 +12,13 @@ from typing import Any
 
 from ody_adapters.ratelimit.inprocess import RateLimitCore
 from ody_adapters.ratelimit.local_coordinator import make_coordinator_server, parse_host_port
-from ody_adapters.storage.d1 import CloudflareD1SyncTarget
+from ody_adapters.storage.d1 import CloudflareD1SyncTarget, export_sqlite_to_d1_sql
 from ody_core.registry import default_registry
 from ody_core.settings import AppSettings, load_settings
 from ody_runtime.api.contracts import write_openapi_spec
 from ody_runtime.bootstrap import (
     build_discord_client,
+    build_personal_store,
     build_queue,
     build_ratelimiter,
     build_storage,
@@ -102,6 +103,21 @@ def main(argv: list[str] | None = None) -> int:
     rep.add_argument("--input", required=True)
 
     sub.add_parser("push-d1", help="Incrementally push changed rows to Cloudflare D1 with write-budget guard")
+
+    d1s = sub.add_parser("export-d1-sql", help="Export canonical SQLite index + personal tables to D1 SQL seed")
+    d1s.add_argument("--output", required=True)
+
+    exd = sub.add_parser("export-data", help="Export personal and/or index data to portable JSON backup")
+    exd.add_argument("--output", required=True)
+    exd.add_argument("--scope", default="all", choices=["all", "personal", "index", "booklists", "collections", "follows", "preferences", "banners"])
+    exd.add_argument("--user-id", default="owner")
+
+    imd = sub.add_parser("import-data", help="Import JSON backup or original SQLite personal tables")
+    imd.add_argument("--input", required=True)
+    imd.add_argument("--mode", default="merge", choices=["merge", "replace"])
+    imd.add_argument("--user-id", default="owner")
+    imd.add_argument("--keep-owner", action="store_true")
+
     sub.add_parser("reindex-fts", help="Manually rebuild pre-tokenized columns and FTS projection")
 
     srv = sub.add_parser("serve", help="Run stateless read-only FastAPI server")
@@ -284,6 +300,44 @@ def main(argv: list[str] | None = None) -> int:
             _print_json({"status": "ok", **result})
         finally:
             storage.close()
+        return 0
+
+    if args.cmd == "export-d1-sql":
+        db_path = resolve_db_path(settings)
+        counts = export_sqlite_to_d1_sql(str(db_path), args.output)
+        _print_json({"status": "ok", "output": str(Path(args.output).expanduser().resolve()), "counts": counts})
+        return 0
+
+    if args.cmd == "export-data":
+        store = build_personal_store(settings)
+        try:
+            out_path = Path(args.output).expanduser().resolve()
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            payload = store.export_data(user_id=args.user_id, scope=args.scope)
+            out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            _print_json({"status": "ok", "output": str(out_path), "scope": args.scope})
+        finally:
+            store.close()
+        return 0
+
+    if args.cmd == "import-data":
+        from ody_adapters.source.external_snapshot import ExternalSnapshotSource
+
+        in_path = Path(args.input).expanduser().resolve()
+        if not in_path.is_file():
+            raise FileNotFoundError(f"Input file not found: {in_path}")
+        if in_path.suffix.lower() in (".db", ".sqlite", ".sqlite3"):
+            raw = ExternalSnapshotSource(in_path).read_personal_tables()
+        else:
+            raw = json.loads(in_path.read_text(encoding="utf-8"))
+        store = build_personal_store(settings)
+        try:
+            counts = store.import_data(
+                raw, user_id=args.user_id, mode=args.mode, remap_owner=not args.keep_owner
+            )
+            _print_json({"status": "ok", "input": str(in_path), "mode": args.mode, "counts": counts})
+        finally:
+            store.close()
         return 0
 
     if args.cmd == "reindex-fts":

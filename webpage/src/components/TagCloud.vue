@@ -22,7 +22,7 @@
           : 'text-discord-muted border-transparent hover:border-discord-green/30 hover:text-discord-green'"
         @click="store.setTagModeAction('include')"
       >
-        <span class="material-symbols-outlined text-[14px]">add</span> 包含
+        <AppIcon name="add" size-class="w-3.5 h-3.5" /> 包含
       </button>
       <button
         class="flex items-center gap-1 text-xs px-2.5 py-1 rounded-md flex-shrink-0 transition-all border"
@@ -31,7 +31,7 @@
           : 'text-discord-muted border-transparent hover:border-discord-red/30 hover:text-discord-red'"
         @click="store.setTagModeAction('exclude')"
       >
-        <span class="material-symbols-outlined text-[14px]">block</span> 排除
+        <AppIcon name="block" size-class="w-3.5 h-3.5" /> 排除
       </button>
     </div>
 
@@ -44,7 +44,7 @@
         :class="tagClass(tag)"
         @click="store.handleTagClick(tag)"
       >
-        <span v-if="tagIcon(tag)" class="material-symbols-outlined text-[12px]">{{ tagIcon(tag) }}</span>
+        <AppIcon v-if="tagIcon(tag)" :name="tagIcon(tag)" size-class="w-3 h-3" />
         #{{ tag }}
       </button>
     </div>
@@ -52,6 +52,7 @@
 </template>
 
 <script setup>
+import AppIcon from './AppIcon.vue'
 import { useAppStore } from '../stores/app'
 
 const store = useAppStore()

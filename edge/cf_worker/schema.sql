@@ -96,3 +96,95 @@ BEGIN
     INSERT INTO thread_fts(rowid, title_tokens, excerpt_tokens)
     VALUES (new.rowid, new.title_tokens, new.excerpt_tokens);
 END;
+
+-- Personal & community tables (original Odysseia-Forum v1 + backup v2 compatible)
+CREATE TABLE IF NOT EXISTS booklists (
+    booklist_id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    cover_image_url TEXT,
+    is_public INTEGER NOT NULL DEFAULT 0,
+    display_type INTEGER NOT NULL DEFAULT 1,
+    item_count INTEGER NOT NULL DEFAULT 0,
+    collection_count INTEGER NOT NULL DEFAULT 0,
+    view_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_d1_booklists_owner ON booklists(owner_id);
+CREATE INDEX IF NOT EXISTS idx_d1_booklists_public ON booklists(is_public);
+
+CREATE TABLE IF NOT EXISTS booklist_items (
+    item_id TEXT PRIMARY KEY,
+    booklist_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    comment TEXT,
+    display_order INTEGER NOT NULL DEFAULT 0,
+    added_at TEXT NOT NULL,
+    UNIQUE(booklist_id, thread_id)
+);
+CREATE INDEX IF NOT EXISTS idx_d1_bi_bl ON booklist_items(booklist_id);
+CREATE INDEX IF NOT EXISTS idx_d1_bi_thread ON booklist_items(thread_id);
+
+CREATE TABLE IF NOT EXISTS user_collections (
+    user_id TEXT NOT NULL,
+    target_type INTEGER NOT NULL,
+    target_id TEXT NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, target_type, target_id)
+);
+CREATE INDEX IF NOT EXISTS idx_d1_uc_user ON user_collections(user_id, target_type);
+
+CREATE TABLE IF NOT EXISTS thread_follows (
+    user_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    followed_at TEXT NOT NULL,
+    last_viewed_at TEXT,
+    PRIMARY KEY (user_id, thread_id)
+);
+CREATE INDEX IF NOT EXISTS idx_d1_tf_user ON thread_follows(user_id);
+
+CREATE TABLE IF NOT EXISTS user_search_preferences (
+    user_id TEXT NOT NULL,
+    guild_id TEXT NOT NULL DEFAULT '0',
+    preferred_channels_json TEXT NOT NULL DEFAULT '[]',
+    include_authors_json TEXT NOT NULL DEFAULT '[]',
+    exclude_authors_json TEXT NOT NULL DEFAULT '[]',
+    created_after TEXT,
+    created_before TEXT,
+    active_after TEXT,
+    active_before TEXT,
+    include_tags_json TEXT NOT NULL DEFAULT '[]',
+    exclude_tags_json TEXT NOT NULL DEFAULT '[]',
+    include_keywords TEXT NOT NULL DEFAULT '',
+    exclude_keywords TEXT NOT NULL DEFAULT '',
+    exclude_keyword_exemption_markers_json TEXT NOT NULL DEFAULT '["禁","🈲"]',
+    preview_image_mode TEXT NOT NULL DEFAULT 'thumbnail',
+    results_per_page INTEGER NOT NULL DEFAULT 20,
+    sort_method TEXT NOT NULL DEFAULT 'comprehensive',
+    custom_base_sort TEXT NOT NULL DEFAULT 'comprehensive',
+    PRIMARY KEY (user_id, guild_id)
+);
+
+CREATE TABLE IF NOT EXISTS user_update_preferences (
+    user_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    auto_sync INTEGER NOT NULL DEFAULT 0,
+    no_remind INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, thread_id)
+);
+
+CREATE TABLE IF NOT EXISTS banner_items (
+    banner_id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    cover_image_url TEXT NOT NULL,
+    target_scope TEXT NOT NULL DEFAULT 'global',
+    applicant_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'approved',
+    display_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_d1_banner_scope ON banner_items(target_scope, status);

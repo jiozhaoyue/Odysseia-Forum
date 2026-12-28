@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -11,6 +12,17 @@ from urllib.parse import quote
 from ody_core.models import IngestEnvelope, utc_now_iso
 from ody_core.paths import normalize_relative_path, resolve_under_data_root
 from ody_core.pngcard import card_summary, parse_png_file
+
+
+def _ms_to_iso(value: Any) -> str | None:
+    if value is None or value == "" or value == 0:
+        return None
+    if isinstance(value, (int, float)):
+        ts = float(value)
+        if ts > 1e12:
+            ts /= 1000.0
+        return datetime.fromtimestamp(ts, tz=UTC).isoformat()
+    return str(value)
 
 
 def _open_readonly(db_path: Path) -> sqlite3.Connection:
@@ -50,11 +62,158 @@ class ExternalSnapshotSource:
             if "community_thread" in tables:
                 async for env in self._iter_community(conn, tables, now):
                     yield env
+            elif "threads" in tables:
+                async for env in self._iter_crawler_v2(conn, tables, now):
+                    yield env
             elif "thread" in tables:
                 async for env in self._iter_legacy_forum(conn, tables, now):
                     yield env
             else:
                 raise ValueError(f"Unsupported snapshot schema in {self.snapshot_db_path}")
+        finally:
+            conn.close()
+
+    async def _iter_crawler_v2(
+        self, conn: sqlite3.Connection, tables: set[str], now: str
+    ) -> AsyncIterator[IngestEnvelope]:
+        """Support odysseia-crawler SQLite v2 schema (`threads`, `messages`, `cards`)."""
+        import json
+
+        seen_channels: set[str] = set()
+        seen_authors: set[str] = set()
+        card_map: dict[str, dict[str, Any]] = {}
+        if "cards" in tables:
+            for cr in conn.execute("SELECT thread_id, card_name, status, png_path, json_path, json_bytes FROM cards"):
+                tid_c = str(cr["thread_id"])
+                card_map[tid_c] = {
+                    "card_name": str(cr["card_name"] or ""),
+                    "status": str(cr["status"] or ""),
+                    "png_path": normalize_relative_path(str(cr["png_path"] or "")),
+                    "json_path": normalize_relative_path(str(cr["json_path"] or "")),
+                    "json_bytes": int(cr["json_bytes"] or 0),
+                }
+
+        has_messages = "messages" in tables
+        msg_cols = _columns(conn, "messages") if has_messages else set()
+
+        tcols = _columns(conn, "threads")
+        for row in conn.execute("SELECT * FROM threads"):
+            rdict = dict(row)
+            tid = str(rdict["thread_id"])
+            cid = str(rdict.get("channel_id") or "")
+            gid = str(rdict.get("guild_id") or "")
+            cname = str(rdict.get("channel_name") or cid)
+
+            if cid and cid not in seen_channels:
+                seen_channels.add(cid)
+                yield IngestEnvelope(
+                    source=self.name,
+                    observed_at=now,
+                    entity_type="channel",
+                    payload={
+                        "channel_id": cid,
+                        "guild_id": gid,
+                        "name": cname,
+                        "kind": "forum",
+                    },
+                )
+
+            aid = str(rdict.get("author_id") or "")
+            aname = str(rdict.get("author_name") or "")
+            adisplay = str(rdict.get("author_display") or aname)
+            if aid and aid not in seen_authors:
+                seen_authors.add(aid)
+                yield IngestEnvelope(
+                    source=self.name,
+                    observed_at=now,
+                    entity_type="author",
+                    payload={
+                        "author_id": aid,
+                        "name": aname,
+                        "global_name": adisplay or None,
+                        "display_name": adisplay,
+                    },
+                )
+
+            raw_tags = rdict.get("tags_json") or "[]"
+            parsed_tags = json.loads(raw_tags) if isinstance(raw_tags, str) else list(raw_tags)
+            tags: list[dict[str, str]] = []
+            for t in parsed_tags:
+                tname = str(t).strip()
+                if tname:
+                    tags.append({"tag_id": f"{cid}:{tname}", "channel_id": cid, "name": tname})
+
+            raw_thumbs = rdict.get("thumbnails_json") or "[]"
+            parsed_thumbs = json.loads(raw_thumbs) if isinstance(raw_thumbs, str) else list(raw_thumbs)
+            thumbs = [str(u) for u in parsed_thumbs if u]
+
+            excerpt = str(rdict.get("excerpt") or "")
+            first_msg = excerpt
+            if not first_msg and has_messages and "content" in msg_cols:
+                order_col = "ts_ms" if "ts_ms" in msg_cols else "message_id"
+                mrow = conn.execute(
+                    f'SELECT content FROM messages WHERE thread_id = ? AND content != "" ORDER BY "{order_col}" ASC LIMIT 1',
+                    (tid,),
+                ).fetchone()
+                if mrow and mrow[0]:
+                    first_msg = str(mrow[0])
+                    excerpt = first_msg[:400]
+
+            c_meta = card_map.get(tid, {})
+            has_card = tid in card_map
+            created_iso = _ms_to_iso(rdict.get("created_ms")) if "created_ms" in tcols else rdict.get("created_at")
+            active_iso = _ms_to_iso(rdict.get("last_active_ms")) if "last_active_ms" in tcols else rdict.get("last_active_at")
+            updated_iso = _ms_to_iso(rdict.get("forum_fetched_ms")) or active_iso or created_iso or now
+
+            yield IngestEnvelope(
+                source=self.name,
+                observed_at=updated_iso,
+                entity_type="thread",
+                payload={
+                    "thread_id": tid,
+                    "guild_id": gid,
+                    "channel_id": cid,
+                    "author_id": aid,
+                    "title": str(rdict.get("title") or ""),
+                    "first_message_content": first_msg,
+                    "first_message_excerpt": excerpt or first_msg[:400],
+                    "created_at": created_iso,
+                    "last_active_at": active_iso or created_iso,
+                    "reaction_count": int(rdict.get("reaction_count") or 0),
+                    "reply_count": int(rdict.get("reply_count") or 0),
+                    "display_count": int(rdict.get("display_count") or 0),
+                    "collection_count": int(rdict.get("collection_count") or 0),
+                    "thumbnail_urls": thumbs,
+                    "tags": tags,
+                    "has_card": has_card,
+                    "card_meta": c_meta,
+                },
+            )
+
+    def read_personal_tables(self) -> dict[str, list[dict[str, Any]]]:
+        """Read optional original personal/community tables from a snapshot DB (read-only)."""
+        conn = _open_readonly(self.snapshot_db_path)
+        try:
+            tables = _table_names(conn)
+            result: dict[str, list[dict[str, Any]]] = {}
+            for name in (
+                "booklists",
+                "booklist",
+                "booklist_items",
+                "booklist_item",
+                "user_collection",
+                "user_collections",
+                "thread_follow",
+                "thread_follows",
+                "user_search_preferences",
+                "user_update_preference",
+                "user_update_preferences",
+                "banner_carousel",
+                "banner_items",
+            ):
+                if name in tables:
+                    result[name] = [dict(r) for r in conn.execute(f'SELECT * FROM "{name}"')]
+            return result
         finally:
             conn.close()
 

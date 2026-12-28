@@ -70,10 +70,17 @@ function redirectBack() {
   const redirect = route.query.redirect || sessionStorage.getItem('login_redirect')
   sessionStorage.removeItem('login_redirect')
   if (redirect && !String(redirect).includes('/login')) {
-    window.location.href = String(redirect)
-  } else {
-    router.push({ name: 'main' })
+    const target = String(redirect)
+    if (target.startsWith('/')) {
+      router.replace(target)
+      return
+    }
+    if (target.startsWith(window.location.origin)) {
+      router.replace({ name: 'main' })
+      return
+    }
   }
+  router.replace({ name: 'main' })
 }
 
 async function handleTokenLogin() {

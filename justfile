@@ -39,6 +39,12 @@ replay-delta input:
 push-d1:
     {{python}} -m ody_runtime --profile {{profile}} push-d1
 
+export-data output scope="all":
+    {{python}} -m ody_runtime --profile {{profile}} export-data --output {{output}} --scope {{scope}}
+
+import-data input mode="merge":
+    {{python}} -m ody_runtime --profile {{profile}} import-data --input {{input}} --mode {{mode}}
+
 reindex-fts:
     {{python}} -m ody_runtime --profile {{profile}} reindex-fts
 
@@ -55,7 +61,7 @@ web-build:
     cd webpage && npm run build
 
 lint:
-    .venv/bin/ruff check src tests
+    .venv/bin/ruff check src/ody_core src/ody_adapters src/ody_runtime tests/unit tests/contract tests/integration
 
 test:
     {{python}} -m pytest -v

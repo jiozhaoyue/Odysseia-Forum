@@ -16,8 +16,9 @@
             <button
               class="absolute top-3 right-3 z-20 bg-black/50 hover:bg-black/70 text-white rounded-full p-1.5 backdrop-blur-sm transition-colors"
               @click="store.closeDetail()"
+              aria-label="关闭"
             >
-              <span class="material-symbols-outlined text-lg">close</span>
+              <AppIcon name="close" size-class="w-5 h-5" />
             </button>
 
             <!-- Image -->
@@ -51,44 +52,64 @@
                 {{ store.detailPost.title }}
               </h3>
 
-              <!-- Excerpt -->
+              <!-- Content -->
               <div class="md-content text-sm text-gray-300 mb-6" v-html="parsedContent" />
             </div>
 
             <!-- Bottom actions -->
             <div class="p-4 border-t border-white/10 bg-discord-element/80 backdrop-blur-sm flex flex-col gap-3 flex-shrink-0">
-              <div class="flex items-center justify-between">
-                <div class="flex items-center gap-2">
-                  <img :src="authorAvatar" class="w-7 h-7 rounded-full ring-1 ring-white/10">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <img :src="authorAvatar" class="w-7 h-7 rounded-full ring-1 ring-white/10 flex-shrink-0" alt="">
                   <span
-                    class="text-xs transition-colors"
+                    class="text-xs transition-colors truncate"
                     :class="authorUsername ? 'text-discord-primary cursor-pointer hover:text-white' : 'text-gray-400'"
                     @click="authorUsername && store.applyAuthorSearch(authorUsername)"
                   >{{ authorDisplayName }}</span>
                 </div>
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    class="px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1 transition-colors"
+                    :class="isCollected ? 'bg-yellow-500/20 border-yellow-500/40 text-yellow-300' : 'bg-discord-sidebar border-white/10 text-gray-200 hover:bg-white/10'"
+                    @click="store.toggleCollectThread(store.detailPost)"
+                  >
+                    <AppIcon name="star" size-class="w-3.5 h-3.5" /> {{ isCollected ? '已收藏' : '收藏' }}
+                  </button>
+                  <button
+                    class="px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1 transition-colors"
+                    :class="isFollowed ? 'bg-discord-primary/20 border-discord-primary/40 text-discord-primary' : 'bg-discord-sidebar border-white/10 text-gray-200 hover:bg-white/10'"
+                    @click="store.toggleFollow(store.detailPost)"
+                  >
+                    <AppIcon name="bookmarks" size-class="w-3.5 h-3.5" /> {{ isFollowed ? '已关注' : '关注' }}
+                  </button>
+                  <button
+                    class="px-2.5 py-1.5 rounded-lg text-xs font-medium border bg-discord-sidebar border-white/10 text-gray-200 hover:bg-white/10 flex items-center gap-1 transition-colors"
+                    @click="store.openBooklistPicker(store.detailPost)"
+                  >
+                    <AppIcon name="menu_book" size-class="w-3.5 h-3.5" /> 加入书单
+                  </button>
                   <a
                     :href="links.appLink"
                     class="bg-discord-primary hover:bg-discord-hover text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 shadow transition-all"
                   >
-                    <span class="material-symbols-outlined text-xs">open_in_new</span> APP
+                    <AppIcon name="open_in_new" size-class="w-3.5 h-3.5" /> APP
                   </a>
                   <a
                     :href="links.webLink"
                     target="_blank"
+                    rel="noopener noreferrer"
                     class="bg-discord-sidebar hover:bg-gray-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 border border-white/10 transition-colors"
                   >
-                    <span class="material-symbols-outlined text-xs">public</span> WEB
+                    <AppIcon name="public" size-class="w-3.5 h-3.5" /> WEB
                   </a>
                 </div>
               </div>
-              <!-- Unfollow button for follows view -->
               <div v-if="store.view === 'follows'" class="flex justify-center">
                 <button
                   @click="handleUnfollow"
                   class="bg-discord-red/20 hover:bg-discord-red text-discord-red hover:text-white px-4 py-1.5 rounded-lg text-xs font-bold border border-discord-red/30 transition-all flex items-center gap-1"
                 >
-                  <span class="material-symbols-outlined text-xs">remove_circle</span> 取消关注
+                  <AppIcon name="remove_circle" size-class="w-3.5 h-3.5" /> 取消关注
                 </button>
               </div>
             </div>
@@ -101,6 +122,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import AppIcon from './AppIcon.vue'
 import { useAppStore } from '../stores/app'
 import { parseMarkdown, getAuthorAvatar, getAuthorDisplayName, getAuthorUsername, getPostLinks } from '../utils'
 import ImageCarousel from './ImageCarousel.vue'
@@ -111,8 +133,10 @@ const user = computed(() => store.detailPost?.author || {})
 const authorAvatar = computed(() => getAuthorAvatar(user.value))
 const authorDisplayName = computed(() => getAuthorDisplayName(user.value))
 const authorUsername = computed(() => getAuthorUsername(user.value))
-const parsedContent = computed(() => parseMarkdown(store.detailPost?.first_message_excerpt, true))
+const parsedContent = computed(() => parseMarkdown(store.detailPost?.first_message_content || store.detailPost?.first_message_excerpt, true))
 const links = computed(() => getPostLinks(store.detailPost || {}, store.view))
+const isCollected = computed(() => store.detailPost && store.collectedThreadIds.has(String(store.detailPost.thread_id)))
+const isFollowed = computed(() => store.detailPost && store.followedThreadIds.has(String(store.detailPost.thread_id)))
 
 function handleUnfollow() {
   if (store.detailPost) {

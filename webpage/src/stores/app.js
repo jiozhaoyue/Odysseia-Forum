@@ -6,8 +6,13 @@ import {
   getTags,
   getFollows,
   getUnreadCount,
+  addFollow as apiAddFollow,
   markFollowsViewed as apiMarkViewed,
   removeFollow as apiRemoveFollow,
+  getCollections,
+  upsertCollection as apiUpsertCollection,
+  removeCollection as apiRemoveCollection,
+  getBanners,
 } from '../api'
 
 export const useAppStore = defineStore('app', () => {
@@ -57,6 +62,15 @@ export const useAppStore = defineStore('app', () => {
   // Detail overlay
   const detailPost = ref(null)
   const detailVisible = ref(false)
+
+  // Personal data state & modals
+  const collectedThreadIds = ref(new Set())
+  const followedThreadIds = ref(new Set())
+  const myBooklists = ref([])
+  const preferences = ref(null)
+  const booklistPickerThread = ref(null)
+  const prefsModalVisible = ref(false)
+  const dataModalVisible = ref(false)
 
   // Toast
   const toastMessage = ref('')
@@ -168,9 +182,9 @@ export const useAppStore = defineStore('app', () => {
     const controller = new AbortController()
     searchAbortController = controller
 
-    const excludeIds = collectLoadedThreadIds()
+    const excludeIds = reset ? [] : collectLoadedThreadIds()
     const body = {
-      channel_ids: channelId.value ? [channelId.value] : null,
+      channel_ids: channelId.value ? [String(channelId.value)] : [],
       include_tags: Array.from(includedTags.value),
       exclude_tags: Array.from(excludedTags.value),
       tag_logic: tagLogic.value,
@@ -183,6 +197,7 @@ export const useAppStore = defineStore('app', () => {
       sort_method: sortMethod.value,
       sort_order: sortOrder.value,
       limit: 20,
+      offset: reset ? 0 : results.value.length,
     }
 
     if (excludeIds.length) body.exclude_thread_ids = excludeIds
@@ -236,6 +251,7 @@ export const useAppStore = defineStore('app', () => {
       channel_id: t.channel_id != null ? String(t.channel_id) : t.channel_id,
       tags: Array.isArray(t.tags) ? t.tags : [],
     }))
+    followedThreadIds.value = new Set(followThreads.value.map((t) => String(t.thread_id)))
     followTotal.value = data.total ?? followThreads.value.length
     const tagSet = new Set()
     followThreads.value.forEach((t) => (t.tags || []).forEach((tag) => tagSet.add(tag)))
@@ -356,10 +372,13 @@ export const useAppStore = defineStore('app', () => {
   }
 
   async function removeFollowAction(threadId) {
-    const response = await apiRemoveFollow(threadId)
+    const tid = String(threadId)
+    const response = await apiRemoveFollow(tid)
     if (response) {
+      followedThreadIds.value.delete(tid)
+      followedThreadIds.value = new Set(followedThreadIds.value)
       followThreads.value = followThreads.value.filter(
-        (t) => String(t.thread_id) !== String(threadId)
+        (t) => String(t.thread_id) !== tid
       )
       followTotal.value = Math.max(0, followTotal.value - 1)
       if (view.value === 'follows') {
@@ -368,6 +387,56 @@ export const useAppStore = defineStore('app', () => {
       }
       showToast('已取消关注')
     }
+  }
+
+  async function toggleFollow(post) {
+    const tid = String(post.thread_id)
+    if (followedThreadIds.value.has(tid)) {
+      await removeFollowAction(tid)
+    } else {
+      const res = await apiAddFollow(tid)
+      if (res) {
+        followedThreadIds.value.add(tid)
+        followedThreadIds.value = new Set(followedThreadIds.value)
+        followNeedsRefresh.value = true
+        showToast('已关注')
+      }
+    }
+  }
+
+  async function refreshCollections() {
+    const data = await getCollections(1)
+    if (data && Array.isArray(data.items)) {
+      collectedThreadIds.value = new Set(data.items.map((x) => String(x.target_id)))
+    }
+  }
+
+  async function toggleCollectThread(post) {
+    const tid = String(post.thread_id)
+    if (collectedThreadIds.value.has(tid)) {
+      const res = await apiRemoveCollection(1, tid)
+      if (res) {
+        collectedThreadIds.value.delete(tid)
+        collectedThreadIds.value = new Set(collectedThreadIds.value)
+        showToast('已取消收藏')
+      }
+    } else {
+      const res = await apiUpsertCollection(1, tid, null)
+      if (res) {
+        collectedThreadIds.value.add(tid)
+        collectedThreadIds.value = new Set(collectedThreadIds.value)
+        showToast('已加入收藏')
+      }
+    }
+  }
+
+  async function loadBanners() {
+    const data = await getBanners(channelId.value || 'global')
+    if (data && Array.isArray(data.items)) banners.value = data.items
+  }
+
+  function openBooklistPicker(post) {
+    booklistPickerThread.value = post
   }
 
   function resetFollowState() {
@@ -384,7 +453,12 @@ export const useAppStore = defineStore('app', () => {
 
   function switchView(v) {
     view.value = v
-    executeSearch()
+    if (window.innerWidth < 768) sidebarOpen.value = false
+    if (v === 'search' || v === 'follows') {
+      executeSearch()
+    } else {
+      saveStateToUrl()
+    }
   }
 
   function selectChannel(id) {
@@ -481,7 +555,8 @@ export const useAppStore = defineStore('app', () => {
 
   function loadStateFromUrl() {
     const params = new URLSearchParams(location.search)
-    if (params.get('view') === 'follows') view.value = 'follows'
+    const v = params.get('view')
+    if (v === 'follows' || v === 'booklists' || v === 'collections') view.value = v
     if (params.get('channel')) channelId.value = params.get('channel')
     if (params.get('q')) query.value = params.get('q')
     if (params.get('from')) dateStart.value = params.get('from')
@@ -645,6 +720,8 @@ export const useAppStore = defineStore('app', () => {
     results, totalResults, isLoading, banners, canLoadMore,
     followThreads, followTotal, followFetched, followAvailableTags,
     followNeedsRefresh, unreadCount,
+    collectedThreadIds, followedThreadIds, myBooklists, preferences,
+    booklistPickerThread, prefsModalVisible, dataModalVisible,
     detailPost, detailVisible,
     toastMessage, toastVisible,
     resumeData, resumeVisible,
@@ -655,6 +732,7 @@ export const useAppStore = defineStore('app', () => {
     showToast, openDetail, closeDetail, toggleSidebar, toggleDataSaver,
     executeSearch, loadMore, applyFollowFilters,
     refreshUnreadCount, markFollowsViewedAction, removeFollowAction,
+    toggleFollow, refreshCollections, toggleCollectThread, loadBanners, openBooklistPicker,
     resetFollowState, switchView, selectChannel,
     handleTagClick, setTagModeAction, setTagLogicAction, toggleSortOrder,
     applyAuthorSearch, clearAdvancedFilters,

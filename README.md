@@ -17,8 +17,9 @@
   - `media`: `local_disk`、`cloudflare_r2`（WebP 缩略封面压缩）
   - `tokenizer`: `rjieba`（默认）、`cjk_bigram`（零额外依赖）
 - `src/ody_runtime/`：多进程角色（`discover` / `worker` / `writer` / `ratelimit-daemon` / `push-d1` / `serve`）与统一 CLI `odysseia`。
-- `edge/cf_worker/`：Cloudflare Worker 边缘只读 API（同构实现 OpenAPI v2，D1 FTS5 + `Intl.Segmenter` + R2 + 三模鉴权）。
-- `webpage/`：唯一 Vue 3 前端基座（动态拉取 `/v1/meta/channels`，对接三模鉴权与限速封面刷新）。
+- `edge/cf_worker/`：Cloudflare Worker 边缘 API + Static Assets 同源托管（完整 RS256 JWKS Access 验签、D1 FTS5 + `Intl.Segmenter`、R2 封面、全部个人数据与导入导出接口）。
+- `webpage/`：唯一 Vue 3 前端基座（零外部 CDN/字体依赖，本地 SVG 图标，动态频道、书单管理、收藏备注、关注列表、偏好设置、全站 JSON 导入导出）。
+- **可选原版 Discord Bot 层（完整保留）**：`bot_main.py`、`alembic/`、`webauth/` 及 `src/{ThreadManager,api,auditor,banner,booklist,collection,config,core,indexer,models,preferences,search,shared,update_detector}/` 与 v2 核心层完全隔离（通过 `uv sync --extra bot` 按需安装依赖）。
 
 ## 环境准备（唯一依赖真源）
 

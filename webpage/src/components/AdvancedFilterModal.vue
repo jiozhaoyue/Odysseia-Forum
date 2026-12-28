@@ -11,14 +11,14 @@
             <!-- Header -->
             <div class="flex items-center justify-between px-5 py-4 border-b border-white/8">
               <div class="flex items-center gap-2">
-                <span class="material-symbols-outlined text-discord-primary text-xl">tune</span>
+                <AppIcon name="tune" size-class="w-5 h-5 text-discord-primary" />
                 <h3 class="text-white font-bold text-base">高级筛选</h3>
               </div>
               <button
                 class="w-8 h-8 rounded-full bg-white/8 hover:bg-discord-red/30 text-discord-muted hover:text-discord-red flex items-center justify-center transition-colors"
                 @click="close"
               >
-                <span class="material-symbols-outlined text-lg">close</span>
+                <AppIcon name="close" size-class="w-4 h-4" />
               </button>
             </div>
 
@@ -27,7 +27,7 @@
               <!-- Created date -->
               <section>
                 <label class="flex items-center gap-1.5 text-xs font-semibold text-discord-muted uppercase tracking-wider mb-2.5">
-                  <span class="material-symbols-outlined text-sm text-discord-primary">event</span>
+                  <AppIcon name="event" size-class="w-3.5 h-3.5 text-discord-primary" />
                   发帖时间
                 </label>
                 <div class="grid grid-cols-2 gap-3">
@@ -53,7 +53,7 @@
               <!-- Active date -->
               <section>
                 <label class="flex items-center gap-1.5 text-xs font-semibold text-discord-muted uppercase tracking-wider mb-2.5">
-                  <span class="material-symbols-outlined text-sm text-discord-primary">update</span>
+                  <AppIcon name="update" size-class="w-3.5 h-3.5 text-discord-primary" />
                   活跃时间
                 </label>
                 <div class="grid grid-cols-2 gap-3">
@@ -79,7 +79,7 @@
               <!-- Reaction count -->
               <section>
                 <label class="flex items-center gap-1.5 text-xs font-semibold text-discord-muted uppercase tracking-wider mb-2.5">
-                  <span class="material-symbols-outlined text-sm text-discord-primary">favorite</span>
+                  <AppIcon name="favorite" size-class="w-3.5 h-3.5 text-discord-primary" />
                   反应数范围
                 </label>
                 <div class="grid grid-cols-2 gap-3">
@@ -139,6 +139,7 @@
 
 <script setup>
 import { reactive, watch } from 'vue'
+import AppIcon from './AppIcon.vue'
 import { useAppStore } from '../stores/app'
 
 const store = useAppStore()

@@ -30,14 +30,16 @@
     <button
       class="carousel-btn left-2"
       @click.stop="prev"
+      aria-label="上一张"
     >
-      <span class="material-symbols-outlined text-lg">chevron_left</span>
+      <AppIcon name="chevron_left" size-class="w-5 h-5" />
     </button>
     <button
       class="carousel-btn right-2"
       @click.stop="next"
+      aria-label="下一张"
     >
-      <span class="material-symbols-outlined text-lg">chevron_right</span>
+      <AppIcon name="chevron_right" size-class="w-5 h-5" />
     </button>
 
     <!-- Dots -->
@@ -60,6 +62,7 @@
 
 <script setup>
 import { ref, computed } from 'vue'
+import AppIcon from './AppIcon.vue'
 import { getPlaceholderImage } from '../utils'
 import { scheduleImageRecovery } from '../composables/useImageRecovery'
 

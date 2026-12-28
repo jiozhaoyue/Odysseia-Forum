@@ -119,6 +119,84 @@
         "rows_written_today",
         "quota_day_utc"
       ]
+    },
+    "booklists": {
+      "primary_key": ["booklist_id"],
+      "columns": [
+        "booklist_id",
+        "owner_id",
+        "title",
+        "description",
+        "cover_image_url",
+        "is_public",
+        "display_type",
+        "item_count",
+        "collection_count",
+        "view_count",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    "booklist_items": {
+      "primary_key": ["item_id"],
+      "unique": [["booklist_id", "thread_id"]],
+      "columns": [
+        "item_id",
+        "booklist_id",
+        "thread_id",
+        "comment",
+        "display_order",
+        "added_at"
+      ]
+    },
+    "user_collections": {
+      "primary_key": ["user_id", "target_type", "target_id"],
+      "columns": ["user_id", "target_type", "target_id", "note", "created_at"]
+    },
+    "thread_follows": {
+      "primary_key": ["user_id", "thread_id"],
+      "columns": ["user_id", "thread_id", "followed_at", "last_viewed_at"]
+    },
+    "user_search_preferences": {
+      "primary_key": ["user_id", "guild_id"],
+      "columns": [
+        "user_id",
+        "guild_id",
+        "preferred_channels_json",
+        "include_authors_json",
+        "exclude_authors_json",
+        "created_after",
+        "created_before",
+        "active_after",
+        "active_before",
+        "include_tags_json",
+        "exclude_tags_json",
+        "include_keywords",
+        "exclude_keywords",
+        "exclude_keyword_exemption_markers_json",
+        "preview_image_mode",
+        "results_per_page",
+        "sort_method",
+        "custom_base_sort"
+      ]
+    },
+    "user_update_preferences": {
+      "primary_key": ["user_id", "thread_id"],
+      "columns": ["user_id", "thread_id", "auto_sync", "no_remind"]
+    },
+    "banner_items": {
+      "primary_key": ["banner_id"],
+      "columns": [
+        "banner_id",
+        "thread_id",
+        "title",
+        "cover_image_url",
+        "target_scope",
+        "applicant_id",
+        "status",
+        "display_order",
+        "created_at"
+      ]
     }
   },
   "search_projections": {

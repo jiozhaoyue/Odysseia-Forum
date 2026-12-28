@@ -17,7 +17,7 @@
               </p>
             </div>
             <button @click="store.dismissResume()" class="text-discord-muted hover:text-white flex-shrink-0 mt-0.5 transition-colors">
-              <span class="material-symbols-outlined text-base">close</span>
+              <AppIcon name="close" size-class="w-4 h-4" />
             </button>
           </div>
           <div class="flex gap-2 mt-3">
@@ -38,6 +38,7 @@
 
 <script setup>
 import { computed, watch } from 'vue'
+import AppIcon from './AppIcon.vue'
 import { useAppStore } from '../stores/app'
 import { formatTimeAgo } from '../utils'
 

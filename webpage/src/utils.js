@@ -1,5 +1,8 @@
 import { GUILD_ID } from './config'
 
+const DEFAULT_AVATAR_SVG =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='32' fill='%233f4147'/%3E%3Ccircle cx='32' cy='25' r='11' fill='%23949ba4'/%3E%3Cpath d='M12 56c3-12 12-18 20-18s17 6 20 18' fill='%23949ba4'/%3E%3C/svg%3E"
+
 export function getPrimaryThumbnail(post) {
   if (!post) return null
   if (Array.isArray(post.thumbnail_urls) && post.thumbnail_urls.length) {
@@ -20,22 +23,22 @@ export function normalizeThumbnailList(thumbnailUrls) {
 }
 
 export function getPlaceholderImage(size = '600x300') {
-  return `https://placehold.co/${size}/2f3136/72767d?text=No+Image`
+  const [w, h] = String(size).split('x').map((n) => Number(n) || 300)
+  return `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}' viewBox='0 0 ${w} ${h}'%3E%3Crect width='100%25' height='100%25' fill='%232f3136'/%3E%3Ctext x='50%25' y='50%25' dominant-baseline='middle' text-anchor='middle' fill='%2372767d' font-family='sans-serif' font-size='18'%3E%E6%97%A0%E5%B0%81%E9%9D%A2%3C/text%3E%3C/svg%3E`
 }
 
 export function parseMarkdown(text, expanded = false) {
   if (!text) return ''
-  let html = text
+  let html = String(text)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
     .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\[(.*?)\]\((.*?)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-  // Auto-link bare URLs that aren't already inside an href=""
+    .replace(/\[(.*?)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
   html = html.replace(
     /(?<!href="|href=&quot;)(https?:\/\/[^\s<)"]+)/g,
-    '<a href="$1" target="_blank" rel="noopener">$1</a>'
+    '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
   )
   html = html.replace(/\n/g, '<br>')
   if (expanded) {
@@ -56,16 +59,15 @@ export function formatTimeAgo(timestamp) {
 }
 
 export function getAuthorAvatar(user) {
-  if (!user) return 'https://cdn.discordapp.com/embed/avatars/0.png'
-  return user.avatar_url ||
-    (user.avatar
-      ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png`
-      : 'https://cdn.discordapp.com/embed/avatars/0.png')
+  if (!user) return DEFAULT_AVATAR_SVG
+  if (user.avatar_url) return user.avatar_url
+  if (user.avatar && user.id) return `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png`
+  return DEFAULT_AVATAR_SVG
 }
 
 export function getAuthorDisplayName(user) {
-  if (!user) return 'Unknown'
-  return user.global_name || user.name || user.username || 'Unknown'
+  if (!user) return '未知作者'
+  return user.global_name || user.display_name || user.name || user.username || '未知作者'
 }
 
 export function getAuthorUsername(user) {
@@ -84,4 +86,16 @@ export function getPostLinks(post, viewType) {
     : defaultApp
 
   return { webLink, appLink }
+}
+
+export function downloadJsonFile(payload, filename) {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

@@ -6,15 +6,26 @@
     @click="handleClick"
   >
     <div class="card-inner">
-      <!-- NEW badge -->
-      <span
-        v-if="store.view === 'follows' && post.has_update"
-        class="absolute top-2 right-2 bg-discord-red text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-md z-20"
-      >NEW</span>
+      <!-- NEW / Card badges -->
+      <div class="absolute top-2 right-2 flex items-center gap-1 z-20">
+        <span
+          v-if="post.has_card"
+          class="bg-emerald-600/90 text-white text-[10px] font-bold px-1.5 py-0.5 rounded shadow-md"
+        >卡</span>
+        <span
+          v-if="post.rebuild_status === 'missing_source'"
+          class="bg-amber-600/90 text-white text-[10px] font-bold px-1.5 py-0.5 rounded shadow-md"
+          title="补档源失效，保留主元数据"
+        >补档失效</span>
+        <span
+          v-if="store.view === 'follows' && post.has_update"
+          class="bg-discord-red text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-md"
+        >NEW</span>
+      </div>
 
       <!-- Author header -->
       <div class="flex items-center gap-2 px-3 pt-3 md:px-4 md:pt-4 pb-2">
-        <img :src="authorAvatar" class="w-8 h-8 rounded-full ring-2 ring-white/10 flex-shrink-0">
+        <img :src="authorAvatar" class="w-8 h-8 rounded-full ring-2 ring-white/10 flex-shrink-0" alt="">
         <div class="flex items-baseline gap-2 min-w-0 flex-wrap">
           <span
             class="text-sm font-semibold truncate max-w-[120px] transition-colors"
@@ -22,7 +33,7 @@
             @click.stop="authorUsername && store.applyAuthorSearch(authorUsername)"
           >{{ authorName }}</span>
           <span class="flex items-center gap-1 text-[11px] text-discord-muted flex-shrink-0">
-            <span class="material-symbols-outlined text-[13px]">edit_square</span>
+            <AppIcon name="edit_square" size-class="w-3 h-3" />
             {{ createdTimeAgo }}
           </span>
         </div>
@@ -34,12 +45,10 @@
         {{ post.title }}
       </h3>
 
-      <!-- === CONTENT AREA (both image & no-image) === -->
+      <!-- Content area -->
       <div class="card-content-area relative mx-3 md:mx-4 rounded-lg overflow-hidden flex-1 min-h-0">
-        <!-- Image layer -->
         <MultiImageGrid v-if="showImages" :images="post.thumbnail_urls" :thread-id="String(post.thread_id)" :channel-id="String(post.channel_id || '')" />
 
-        <!-- No-image: text always visible -->
         <div
           v-if="!showImages"
           class="md-content text-xs text-discord-muted p-3 absolute inset-0 card-noimg-excerpt"
@@ -48,7 +57,6 @@
           v-html="parsedExcerpt"
         />
 
-        <!-- Tags strip (both types, visible when overlay hidden) -->
         <div v-if="hasTags" class="card-tags-strip absolute bottom-0 left-0 right-0 p-2 z-10 transition-opacity duration-200"
           :class="showImages ? 'bg-gradient-to-t from-black/70 to-transparent' : 'bg-gradient-to-t from-[#2b2d31] to-transparent'">
           <div class="flex flex-wrap gap-1">
@@ -60,7 +68,6 @@
           </div>
         </div>
 
-        <!-- Image card: excerpt overlay on hover/tap -->
         <div
           v-if="showImages"
           class="card-excerpt-overlay absolute inset-0 z-10 bg-[#18191cee] p-3 flex flex-col transition-opacity duration-200 opacity-0 pointer-events-none"
@@ -75,18 +82,48 @@
       </div>
 
       <!-- Footer -->
-      <div class="flex items-center justify-between px-3 md:px-4 py-2.5 mt-auto border-t border-white/5 text-[11px] text-discord-muted flex-shrink-0">
-        <span class="flex items-center gap-1">
-          <span class="material-symbols-outlined text-[13px]">schedule</span>
-          {{ activeTimeAgo }}
-        </span>
-        <div class="flex items-center gap-3">
-          <span class="flex items-center gap-0.5">
-            <span class="material-symbols-outlined text-[13px]">chat</span> {{ post.reply_count }}
+      <div class="px-3 md:px-4 py-2 mt-auto border-t border-white/5 text-[11px] text-discord-muted flex-shrink-0 space-y-1.5">
+        <div class="flex items-center justify-between gap-2 min-w-0">
+          <span class="flex items-center gap-1 min-w-0 truncate">
+            <AppIcon name="schedule" size-class="w-3 h-3" />
+            <span class="truncate">{{ activeTimeAgo }}</span>
           </span>
-          <span class="flex items-center gap-0.5">
-            <span class="material-symbols-outlined text-[13px]">favorite</span> {{ post.reaction_count }}
-          </span>
+          <div class="flex items-center gap-2.5 flex-shrink-0">
+            <span class="flex items-center gap-0.5 whitespace-nowrap">
+              <AppIcon name="chat" size-class="w-3 h-3" /> {{ post.reply_count }}
+            </span>
+            <span class="flex items-center gap-0.5 whitespace-nowrap">
+              <AppIcon name="favorite" size-class="w-3 h-3" /> {{ post.reaction_count }}
+            </span>
+          </div>
+        </div>
+        <div class="flex items-center justify-end gap-1.5 pt-1 border-t border-white/5">
+          <button
+            class="px-2 py-0.5 rounded bg-discord-element/70 hover:bg-white/10 transition-colors flex items-center gap-1"
+            :class="isCollected ? 'text-yellow-400' : 'text-discord-muted hover:text-white'"
+            :title="isCollected ? '取消收藏' : '收藏'"
+            @click.stop="store.toggleCollectThread(post)"
+          >
+            <AppIcon name="star" size-class="w-3 h-3" />
+            <span>{{ isCollected ? '已藏' : '收藏' }}</span>
+          </button>
+          <button
+            class="px-2 py-0.5 rounded bg-discord-element/70 hover:bg-white/10 transition-colors flex items-center gap-1"
+            :class="isFollowed ? 'text-discord-primary' : 'text-discord-muted hover:text-white'"
+            :title="isFollowed ? '取消关注' : '关注'"
+            @click.stop="store.toggleFollow(post)"
+          >
+            <AppIcon name="bookmarks" size-class="w-3 h-3" />
+            <span>{{ isFollowed ? '已关' : '关注' }}</span>
+          </button>
+          <button
+            class="px-2 py-0.5 rounded bg-discord-element/70 hover:bg-white/10 text-discord-muted hover:text-white transition-colors flex items-center gap-1"
+            title="加入书单"
+            @click.stop="store.openBooklistPicker(post)"
+          >
+            <AppIcon name="menu_book" size-class="w-3 h-3" />
+            <span>书单</span>
+          </button>
         </div>
       </div>
     </div>
@@ -95,6 +132,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import AppIcon from './AppIcon.vue'
 import { useAppStore } from '../stores/app'
 import { parseMarkdown, getAuthorAvatar, getAuthorDisplayName, getAuthorUsername, normalizeThumbnailList } from '../utils'
 import MultiImageGrid from './MultiImageGrid.vue'
@@ -117,6 +155,8 @@ const hasImages = computed(() => normalizeThumbnailList(props.post.thumbnail_url
 const showImages = computed(() => hasImages.value && !store.dataSaver)
 const hasTags = computed(() => (props.post.virtual_tags?.length || 0) + (props.post.tags?.length || 0) > 0)
 const totalTagCount = computed(() => (props.post.virtual_tags?.length || 0) + (props.post.tags?.length || 0))
+const isCollected = computed(() => store.collectedThreadIds.has(String(props.post.thread_id)))
+const isFollowed = computed(() => store.followedThreadIds.has(String(props.post.thread_id)))
 
 function handleClick() {
   if (canHover) {

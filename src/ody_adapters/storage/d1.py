@@ -106,6 +106,90 @@ BEGIN
     INSERT INTO thread_fts(rowid, title_tokens, excerpt_tokens)
     VALUES (new.rowid, new.title_tokens, new.excerpt_tokens);
 END;
+
+CREATE TABLE IF NOT EXISTS booklists (
+    booklist_id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    cover_image_url TEXT,
+    is_public INTEGER NOT NULL DEFAULT 0,
+    display_type INTEGER NOT NULL DEFAULT 1,
+    item_count INTEGER NOT NULL DEFAULT 0,
+    collection_count INTEGER NOT NULL DEFAULT 0,
+    view_count INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS booklist_items (
+    item_id TEXT PRIMARY KEY,
+    booklist_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    comment TEXT,
+    display_order INTEGER NOT NULL DEFAULT 0,
+    added_at TEXT NOT NULL,
+    UNIQUE(booklist_id, thread_id)
+);
+
+CREATE TABLE IF NOT EXISTS user_collections (
+    user_id TEXT NOT NULL,
+    target_type INTEGER NOT NULL,
+    target_id TEXT NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, target_type, target_id)
+);
+
+CREATE TABLE IF NOT EXISTS thread_follows (
+    user_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    followed_at TEXT NOT NULL,
+    last_viewed_at TEXT,
+    PRIMARY KEY (user_id, thread_id)
+);
+
+CREATE TABLE IF NOT EXISTS user_search_preferences (
+    user_id TEXT NOT NULL,
+    guild_id TEXT NOT NULL DEFAULT '0',
+    preferred_channels_json TEXT NOT NULL DEFAULT '[]',
+    include_authors_json TEXT NOT NULL DEFAULT '[]',
+    exclude_authors_json TEXT NOT NULL DEFAULT '[]',
+    created_after TEXT,
+    created_before TEXT,
+    active_after TEXT,
+    active_before TEXT,
+    include_tags_json TEXT NOT NULL DEFAULT '[]',
+    exclude_tags_json TEXT NOT NULL DEFAULT '[]',
+    include_keywords TEXT NOT NULL DEFAULT '',
+    exclude_keywords TEXT NOT NULL DEFAULT '',
+    exclude_keyword_exemption_markers_json TEXT NOT NULL DEFAULT '["禁","🈲"]',
+    preview_image_mode TEXT NOT NULL DEFAULT 'thumbnail',
+    results_per_page INTEGER NOT NULL DEFAULT 20,
+    sort_method TEXT NOT NULL DEFAULT 'comprehensive',
+    custom_base_sort TEXT NOT NULL DEFAULT 'comprehensive',
+    PRIMARY KEY (user_id, guild_id)
+);
+
+CREATE TABLE IF NOT EXISTS user_update_preferences (
+    user_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    auto_sync INTEGER NOT NULL DEFAULT 0,
+    no_remind INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, thread_id)
+);
+
+CREATE TABLE IF NOT EXISTS banner_items (
+    banner_id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    cover_image_url TEXT NOT NULL,
+    target_scope TEXT NOT NULL DEFAULT 'global',
+    applicant_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'approved',
+    display_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
 """
 
 D1QueryExecutor = Callable[[str, list[Any]], dict[str, Any]]
@@ -136,6 +220,100 @@ def estimate_d1_row_writes(envelope: IngestEnvelope) -> int:
     tags = envelope.payload.get("tags") or []
     # 1 thread row + tag deletes/inserts + conservative FTS5 overhead factor (2)
     return 1 + len(tags) * 2 + 2
+
+
+def _sql_literal(value: Any) -> str:
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, (int, float)):
+        return str(value)
+    text = str(value).replace("\x00", "").replace("'", "''")
+    return f"'{text}'"
+
+
+def export_sqlite_to_d1_sql(source_db: str, output_sql: str) -> dict[str, int]:
+    """Export canonical SQLite index + personal tables to an idempotent D1 SQL seed file."""
+    import sqlite3
+    from pathlib import Path
+
+    conn = sqlite3.connect(f"file:{Path(source_db).resolve()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    out = Path(output_sql).expanduser().resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    counts: dict[str, int] = {}
+
+    def _dump_table(fh: Any, table: str, cols: list[str], *, or_replace: bool = True) -> int:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+        ).fetchone()
+        if not exists:
+            return 0
+        verb = "INSERT OR REPLACE" if or_replace else "INSERT OR IGNORE"
+        col_list = ", ".join(cols)
+        cnt = 0
+        for row in conn.execute(f"SELECT {col_list} FROM {table}"):
+            vals = ", ".join(_sql_literal(row[c]) for c in cols)
+            fh.write(f"{verb} INTO {table} ({col_list}) VALUES ({vals});\n")
+            cnt += 1
+        return cnt
+
+    try:
+        with out.open("w", encoding="utf-8") as fh:
+            counts["channels"] = _dump_table(
+                fh,
+                "channels",
+                ["channel_id", "guild_id", "name", "kind", "available_tags_json", "active_cursor", "archive_before_ts", "last_discovered_at", "last_reconciled_at"],
+            )
+            counts["authors"] = _dump_table(
+                fh,
+                "authors",
+                ["author_id", "name", "global_name", "display_name", "avatar_url", "is_negative_cached", "fetched_at", "expires_at"],
+            )
+            counts["threads"] = _dump_table(
+                fh,
+                "threads",
+                [
+                    "thread_id", "guild_id", "channel_id", "author_id", "title",
+                    "first_message_content", "first_message_excerpt", "created_at",
+                    "last_active_at", "archived_at", "is_archived", "reaction_count",
+                    "reply_count", "latest_update_at", "latest_update_link", "display_count",
+                    "collection_count", "thumbnail_urls_json", "cover_key", "cover_status",
+                    "source_url_expires_at", "has_card", "card_meta_json", "is_rebuild",
+                    "rebuild_status", "title_tokens", "excerpt_tokens", "primary_source",
+                    "content_hash", "change_seq", "updated_at", "is_deleted",
+                ],
+            )
+            counts["thread_tags"] = _dump_table(fh, "thread_tags", ["thread_id", "tag_id", "tag_name"])
+            counts["booklists"] = _dump_table(
+                fh,
+                "booklists",
+                ["booklist_id", "owner_id", "title", "description", "cover_image_url", "is_public", "display_type", "item_count", "collection_count", "view_count", "created_at", "updated_at"],
+            )
+            counts["booklist_items"] = _dump_table(
+                fh,
+                "booklist_items",
+                ["item_id", "booklist_id", "thread_id", "comment", "display_order", "added_at"],
+            )
+            counts["user_collections"] = _dump_table(
+                fh,
+                "user_collections",
+                ["user_id", "target_type", "target_id", "note", "created_at"],
+            )
+            counts["thread_follows"] = _dump_table(
+                fh,
+                "thread_follows",
+                ["user_id", "thread_id", "followed_at", "last_viewed_at"],
+            )
+            counts["banner_items"] = _dump_table(
+                fh,
+                "banner_items",
+                ["banner_id", "thread_id", "title", "cover_image_url", "target_scope", "applicant_id", "status", "display_order", "created_at"],
+            )
+    finally:
+        conn.close()
+    return counts
 
 
 class CloudflareD1SyncTarget:
@@ -172,9 +350,59 @@ class CloudflareD1SyncTarget:
 
         written = 0
         for env in batch.envelopes:
+            p = env.payload
+            if env.entity_type == "channel":
+                self._exec(
+                    """
+                    INSERT INTO channels (
+                        channel_id, guild_id, name, kind, available_tags_json,
+                        active_cursor, archive_before_ts, last_discovered_at, last_reconciled_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(channel_id) DO UPDATE SET
+                        guild_id=excluded.guild_id, name=excluded.name, kind=excluded.kind,
+                        available_tags_json=excluded.available_tags_json
+                    """,
+                    [
+                        str(p["channel_id"]),
+                        str(p.get("guild_id") or ""),
+                        str(p.get("name") or ""),
+                        str(p.get("kind") or "forum"),
+                        json.dumps(p.get("available_tags") or [], ensure_ascii=False),
+                        p.get("active_cursor"),
+                        p.get("archive_before_ts"),
+                        p.get("last_discovered_at"),
+                        p.get("last_reconciled_at"),
+                    ],
+                )
+                written += 1
+                continue
+            if env.entity_type == "author":
+                self._exec(
+                    """
+                    INSERT INTO authors (
+                        author_id, name, global_name, display_name, avatar_url,
+                        is_negative_cached, fetched_at, expires_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(author_id) DO UPDATE SET
+                        name=excluded.name, global_name=excluded.global_name,
+                        display_name=excluded.display_name, avatar_url=excluded.avatar_url,
+                        is_negative_cached=excluded.is_negative_cached, fetched_at=excluded.fetched_at
+                    """,
+                    [
+                        str(p["author_id"]),
+                        str(p.get("name") or ""),
+                        p.get("global_name"),
+                        str(p.get("display_name") or ""),
+                        p.get("avatar_url"),
+                        int(bool(p.get("is_negative_cached", False))),
+                        str(p.get("fetched_at") or ""),
+                        p.get("expires_at"),
+                    ],
+                )
+                written += 1
+                continue
             if env.entity_type != "thread":
                 continue
-            p = env.payload
             self._exec(
                 """
                 INSERT INTO threads (

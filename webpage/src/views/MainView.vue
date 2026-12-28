@@ -13,28 +13,38 @@
         class="flex-1 overflow-y-auto p-3 md:p-6 scroll-smooth relative custom-scrollbar"
         @scroll="handleScroll"
       >
-        <!-- Banner -->
-        <BannerCarousel @apply="showBannerModal = true" />
-
-        <!-- Tags -->
-        <TagCloud />
-
-        <!-- Results -->
-        <ResultGrid />
+        <template v-if="store.view === 'booklists'">
+          <BooklistView />
+        </template>
+        <template v-else-if="store.view === 'collections'">
+          <CollectionsView />
+        </template>
+        <template v-else>
+          <BannerCarousel @apply="showBannerModal = true" />
+          <TagCloud />
+          <ResultGrid />
+        </template>
       </div>
     </main>
 
-    <!-- Detail overlay -->
+    <!-- Modals & Overlays -->
     <DetailOverlay />
-
-    <!-- Banner application modal -->
     <BannerApplicationModal :visible="showBannerModal" @close="showBannerModal = false" />
-
-    <!-- Resume toast -->
+    <BooklistPickerModal />
+    <PreferencesModal />
+    <DataTransferModal />
     <ResumeToast />
-
-    <!-- Advanced filter modal -->
     <AdvancedFilterModal />
+
+    <!-- Toast -->
+    <Transition name="fade">
+      <div
+        v-if="store.toastVisible"
+        class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[10000] bg-discord-sidebar border border-white/15 text-white text-xs font-medium px-4 py-2.5 rounded-full shadow-2xl"
+      >
+        {{ store.toastMessage }}
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -48,6 +58,11 @@ import AppHeader from '../components/AppHeader.vue'
 import BannerCarousel from '../components/BannerCarousel.vue'
 import TagCloud from '../components/TagCloud.vue'
 import ResultGrid from '../components/ResultGrid.vue'
+import BooklistView from '../components/BooklistView.vue'
+import CollectionsView from '../components/CollectionsView.vue'
+import BooklistPickerModal from '../components/BooklistPickerModal.vue'
+import PreferencesModal from '../components/PreferencesModal.vue'
+import DataTransferModal from '../components/DataTransferModal.vue'
 import DetailOverlay from '../components/DetailOverlay.vue'
 import BannerApplicationModal from '../components/BannerApplicationModal.vue'
 import ResumeToast from '../components/ResumeToast.vue'
@@ -60,7 +75,7 @@ const contentScroll = ref(null)
 const showBannerModal = ref(false)
 
 function handleScroll() {
-  if (store.view === 'follows') return
+  if (store.view !== 'search') return
   if (store.isLoading || !store.results.length) return
   if (store.results.length >= store.totalResults) return
 
@@ -77,7 +92,7 @@ function handleResize() {
 
 function handlePopstate() {
   store.loadStateFromUrl()
-  store.executeSearch()
+  if (store.view === 'search' || store.view === 'follows') store.executeSearch()
 }
 
 watch(() => store.scrollToBottomFlag, async (val) => {
@@ -102,10 +117,16 @@ onMounted(async () => {
     return
   }
 
-  await store.loadChannels()
-  store.refreshUnreadCount()
+  await Promise.all([
+    store.loadChannels(),
+    store.refreshCollections(),
+    store.loadBanners(),
+    store.refreshUnreadCount(),
+  ])
   store.followNeedsRefresh = true
-  store.tryResumeBrowse(store.channelId)
+  if (store.view === 'search' || store.view === 'follows') {
+    store.tryResumeBrowse(store.channelId)
+  }
 
   window.addEventListener('resize', handleResize)
   window.addEventListener('popstate', handlePopstate)

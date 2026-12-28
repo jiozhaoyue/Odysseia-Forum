@@ -142,6 +142,260 @@
           }
         }
       }
+    },
+    "/v1/booklist/list/page": {
+      "get": {
+        "summary": "List public/collected booklists",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/booklist/list/my": {
+      "get": {
+        "summary": "List current user booklists",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/booklist/save": {
+      "post": {
+        "summary": "Create booklist",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/booklist/detail/{booklist_id}": {
+      "get": {
+        "summary": "Booklist detail",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/booklist/update/{booklist_id}": {
+      "put": {
+        "summary": "Update booklist",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/booklist/delete/{booklist_id}": {
+      "delete": {
+        "summary": "Delete booklist",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/booklist/item/page/{booklist_id}": {
+      "get": {
+        "summary": "List booklist items",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/booklist/item/save/{booklist_id}": {
+      "post": {
+        "summary": "Add threads to booklist",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/booklist/item/update/{item_id}": {
+      "patch": {
+        "summary": "Update booklist item comment/order",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/booklist/item/delete/{booklist_id}": {
+      "delete": {
+        "summary": "Remove threads from booklist",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/collections": {
+      "get": {
+        "summary": "List collections",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "post": {
+        "summary": "Upsert collection with optional note",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/collections/{target_type}/{target_id}": {
+      "delete": {
+        "summary": "Remove collection",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/follows": {
+      "get": {
+        "summary": "List followed threads",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "post": {
+        "summary": "Follow thread",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/follows/unread": {
+      "get": {
+        "summary": "Unread followed count",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/follows/mark-viewed": {
+      "post": {
+        "summary": "Mark followed threads viewed",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/follows/{thread_id}": {
+      "delete": {
+        "summary": "Unfollow thread",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/preferences": {
+      "get": {
+        "summary": "Get user search preferences",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      },
+      "put": {
+        "summary": "Save user search preferences",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/update-preferences": {
+      "get": {
+        "summary": "List thread update preferences",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/update-preferences/{thread_id}": {
+      "put": {
+        "summary": "Save thread update preference",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/banner/list": {
+      "get": {
+        "summary": "List approved banners",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/banner/apply": {
+      "post": {
+        "summary": "Submit banner entry",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/data/export": {
+      "get": {
+        "summary": "Export personal and/or index data JSON backup",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/data/import": {
+      "post": {
+        "summary": "Import v1/v2/crawler JSON backup (merge/replace)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -796,6 +1050,432 @@
           "provider"
         ],
         "title": "Principal",
+        "type": "object"
+      },
+      "BooklistRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "booklist_id": {
+            "title": "Booklist Id",
+            "type": "string"
+          },
+          "owner_id": {
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Description"
+          },
+          "cover_image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cover Image Url"
+          },
+          "is_public": {
+            "default": false,
+            "title": "Is Public",
+            "type": "boolean"
+          },
+          "display_type": {
+            "default": 1,
+            "title": "Display Type",
+            "type": "integer"
+          },
+          "item_count": {
+            "default": 0,
+            "title": "Item Count",
+            "type": "integer"
+          },
+          "collection_count": {
+            "default": 0,
+            "title": "Collection Count",
+            "type": "integer"
+          },
+          "view_count": {
+            "default": 0,
+            "title": "View Count",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "booklist_id",
+          "owner_id",
+          "title"
+        ],
+        "title": "BooklistRecord",
+        "type": "object"
+      },
+      "BooklistItemRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "item_id": {
+            "title": "Item Id",
+            "type": "string"
+          },
+          "booklist_id": {
+            "title": "Booklist Id",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Comment"
+          },
+          "display_order": {
+            "default": 0,
+            "title": "Display Order",
+            "type": "integer"
+          },
+          "added_at": {
+            "title": "Added At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "booklist_id",
+          "thread_id"
+        ],
+        "title": "BooklistItemRecord",
+        "type": "object"
+      },
+      "UserCollectionRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "target_type": {
+            "default": 1,
+            "enum": [
+              1,
+              2
+            ],
+            "title": "Target Type",
+            "type": "integer"
+          },
+          "target_id": {
+            "title": "Target Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Note"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "target_id"
+        ],
+        "title": "UserCollectionRecord",
+        "type": "object"
+      },
+      "ThreadFollowRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "followed_at": {
+            "title": "Followed At",
+            "type": "string"
+          },
+          "last_viewed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Viewed At"
+          }
+        },
+        "required": [
+          "user_id",
+          "thread_id"
+        ],
+        "title": "ThreadFollowRecord",
+        "type": "object"
+      },
+      "UserSearchPreferencesRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "guild_id": {
+            "default": "0",
+            "title": "Guild Id",
+            "type": "string"
+          },
+          "preferred_channels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Preferred Channels",
+            "type": "array"
+          },
+          "include_authors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Include Authors",
+            "type": "array"
+          },
+          "exclude_authors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude Authors",
+            "type": "array"
+          },
+          "created_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Created After"
+          },
+          "created_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Created Before"
+          },
+          "active_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Active After"
+          },
+          "active_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Active Before"
+          },
+          "include_tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Include Tags",
+            "type": "array"
+          },
+          "exclude_tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude Tags",
+            "type": "array"
+          },
+          "include_keywords": {
+            "default": "",
+            "title": "Include Keywords",
+            "type": "string"
+          },
+          "exclude_keywords": {
+            "default": "",
+            "title": "Exclude Keywords",
+            "type": "string"
+          },
+          "exclude_keyword_exemption_markers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude Keyword Exemption Markers",
+            "type": "array"
+          },
+          "preview_image_mode": {
+            "default": "thumbnail",
+            "title": "Preview Image Mode",
+            "type": "string"
+          },
+          "results_per_page": {
+            "default": 20,
+            "title": "Results Per Page",
+            "type": "integer"
+          },
+          "sort_method": {
+            "default": "comprehensive",
+            "title": "Sort Method",
+            "type": "string"
+          },
+          "custom_base_sort": {
+            "default": "comprehensive",
+            "title": "Custom Base Sort",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "UserSearchPreferencesRecord",
+        "type": "object"
+      },
+      "UserUpdatePreferenceRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "auto_sync": {
+            "default": false,
+            "title": "Auto Sync",
+            "type": "boolean"
+          },
+          "no_remind": {
+            "default": false,
+            "title": "No Remind",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "user_id",
+          "thread_id"
+        ],
+        "title": "UserUpdatePreferenceRecord",
+        "type": "object"
+      },
+      "BannerItemRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "banner_id": {
+            "title": "Banner Id",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "title": "Title",
+            "type": "string"
+          },
+          "cover_image_url": {
+            "title": "Cover Image Url",
+            "type": "string"
+          },
+          "target_scope": {
+            "default": "global",
+            "title": "Target Scope",
+            "type": "string"
+          },
+          "applicant_id": {
+            "default": "",
+            "title": "Applicant Id",
+            "type": "string"
+          },
+          "status": {
+            "default": "approved",
+            "title": "Status",
+            "type": "string"
+          },
+          "display_order": {
+            "default": 0,
+            "title": "Display Order",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "banner_id",
+          "thread_id",
+          "cover_image_url"
+        ],
+        "title": "BannerItemRecord",
         "type": "object"
       }
     }

@@ -15,33 +15,31 @@
   >
     <!-- Header -->
     <div class="p-4 font-bold text-lg text-white border-b border-white/5 flex items-center justify-between">
-      <div class="flex items-center gap-2.5">
-        <span class="tracking-tight">{{ SITE_TITLE }}</span>
+      <div class="flex items-center gap-2.5 min-w-0">
+        <span class="tracking-tight truncate">{{ SITE_TITLE }}</span>
       </div>
       <button class="md:hidden text-discord-muted hover:text-white transition-colors" @click="store.toggleSidebar(false)">
-        <span class="material-symbols-outlined">close</span>
+        <AppIcon name="close" size-class="w-5 h-5" />
       </button>
     </div>
 
     <!-- Navigation -->
     <nav class="flex-1 overflow-y-auto p-2 space-y-1 custom-scrollbar">
-      <!-- Search -->
       <button
         class="nav-btn"
         :class="store.view === 'search' ? 'nav-btn-active' : 'nav-btn-inactive'"
         @click="store.switchView('search')"
       >
-        <span class="material-symbols-outlined text-[18px]">search</span>
+        <AppIcon name="search" size-class="w-[18px] h-[18px]" />
         <span>搜索发现</span>
       </button>
 
-      <!-- Follows -->
       <button
         class="nav-btn relative"
         :class="store.view === 'follows' ? 'nav-btn-active' : 'nav-btn-inactive'"
         @click="store.switchView('follows')"
       >
-        <span class="material-symbols-outlined text-[18px]">bookmarks</span>
+        <AppIcon name="bookmarks" size-class="w-[18px] h-[18px]" />
         <span>关注列表</span>
         <Transition name="badge">
           <span
@@ -53,32 +51,62 @@
         </Transition>
       </button>
 
+      <button
+        class="nav-btn"
+        :class="store.view === 'collections' ? 'nav-btn-active' : 'nav-btn-inactive'"
+        @click="store.switchView('collections')"
+      >
+        <AppIcon name="star" size-class="w-[18px] h-[18px]" />
+        <span>我的收藏</span>
+      </button>
+
+      <button
+        class="nav-btn"
+        :class="store.view === 'booklists' ? 'nav-btn-active' : 'nav-btn-inactive'"
+        @click="store.switchView('booklists')"
+      >
+        <AppIcon name="menu_book" size-class="w-[18px] h-[18px]" />
+        <span>书单管理</span>
+      </button>
+
+      <!-- Tools -->
+      <div class="pt-2 space-y-1 border-t border-white/5 mt-2">
+        <button class="nav-btn nav-btn-inactive" @click="store.prefsModalVisible = true; store.toggleSidebar(false)">
+          <AppIcon name="settings" size-class="w-[18px] h-[18px]" />
+          <span>偏好设置</span>
+        </button>
+        <button class="nav-btn nav-btn-inactive" @click="store.dataModalVisible = true; store.toggleSidebar(false)">
+          <AppIcon name="sync" size-class="w-[18px] h-[18px]" />
+          <span>数据导入/导出</span>
+        </button>
+      </div>
+
       <!-- All Channels -->
-      <div class="pt-3 pb-1">
+      <div class="pt-3 pb-1 border-t border-white/5 mt-2">
         <button
           class="nav-btn"
-          :class="!store.channelId ? 'nav-btn-active' : 'nav-btn-inactive'"
-          @click="store.selectChannel('global')"
+          :class="store.view === 'search' && !store.channelId ? 'nav-btn-active' : 'nav-btn-inactive'"
+          @click="store.view = 'search'; store.selectChannel('global')"
         >
-          <span class="material-symbols-outlined text-[18px]">apps</span>
+          <AppIcon name="apps" size-class="w-[18px] h-[18px]" />
           <span>全部频道</span>
         </button>
       </div>
 
       <!-- Dynamic channels from /v1/meta/channels -->
       <div v-if="store.channels.length">
-        <div class="mt-4 mb-2 px-3 text-[11px] font-bold text-discord-muted uppercase tracking-wider">
-          已索引频道
+        <div class="mt-3 mb-2 px-3 text-[11px] font-bold text-discord-muted uppercase tracking-wider">
+          已索引频道 ({{ store.channels.length }})
         </div>
         <div class="space-y-0.5">
           <button
             v-for="ch in store.channels"
             :key="ch.id"
             class="nav-btn"
-            :class="store.channelId === ch.id ? 'nav-btn-active' : 'nav-btn-inactive'"
-            @click="store.selectChannel(ch.id)"
+            :class="store.view === 'search' && store.channelId === ch.id ? 'nav-btn-active' : 'nav-btn-inactive'"
+            @click="store.view = 'search'; store.selectChannel(ch.id)"
           >
-            <span class="material-symbols-outlined text-[18px]">tag</span>
+            <AppIcon name="tag" size-class="w-[16px] h-[16px]" />
             <span class="truncate">{{ ch.name }}</span>
           </button>
         </div>
@@ -90,9 +118,15 @@
       <div v-if="auth.user" class="flex items-center gap-2.5">
         <div class="flex-1 min-w-0">
           <div class="text-xs font-bold text-white truncate">{{ auth.user.global_name || auth.user.name || auth.user.id }}</div>
+          <div class="text-[10px] text-discord-muted truncate">{{ auth.user.provider === 'cf_access' ? 'Cloudflare Access' : auth.user.provider }}</div>
         </div>
-        <button @click="auth.logout()" class="text-discord-muted hover:text-discord-red transition-colors p-1 rounded hover:bg-white/5">
-          <span class="material-symbols-outlined text-[20px]">logout</span>
+        <button
+          v-if="auth.user.provider !== 'cf_access'"
+          @click="auth.logout()"
+          class="text-discord-muted hover:text-discord-red transition-colors p-1 rounded hover:bg-white/5"
+          title="退出登录"
+        >
+          <AppIcon name="logout" size-class="w-5 h-5" />
         </button>
       </div>
       <button v-else @click="auth.login()" class="w-full bg-discord-primary hover:bg-discord-hover text-white py-2.5 rounded-lg text-sm font-medium transition-colors">
@@ -103,6 +137,7 @@
 </template>
 
 <script setup>
+import AppIcon from './AppIcon.vue'
 import { SITE_TITLE } from '../config'
 import { useAppStore } from '../stores/app'
 import { useAuthStore } from '../stores/auth'

@@ -26,7 +26,7 @@ export async function fetchAPI(endpoint, method = 'GET', body = null, signal = n
 
   try {
     const opts = { method, headers, credentials: 'include' }
-    if (body) opts.body = JSON.stringify(body)
+    if (body !== null && body !== undefined) opts.body = JSON.stringify(body)
     if (signal) opts.signal = signal
 
     const r = await fetch(`${API_BASE}${endpoint}`, opts)
@@ -79,19 +79,90 @@ export async function fetchImages(items) {
   return fetchAPI('/media/refresh', 'POST', { items })
 }
 
-// Optional community endpoints (graceful empty defaults on headless index deployments).
-export async function getFollows() {
-  return { threads: [], total: 0 }
+// Follows
+export async function getFollows(limit = 1000, offset = 0) {
+  return fetchAPI(`/follows?limit=${limit}&offset=${offset}`, 'GET')
 }
 export async function getUnreadCount() {
-  return { unread_count: 0 }
+  return fetchAPI('/follows/unread', 'GET')
+}
+export async function addFollow(threadId) {
+  return fetchAPI('/follows', 'POST', { thread_id: String(threadId) })
 }
 export async function markFollowsViewed() {
-  return { ok: true }
+  return fetchAPI('/follows/mark-viewed', 'POST', {})
 }
-export async function removeFollow() {
-  return null
+export async function removeFollow(threadId) {
+  return fetchAPI(`/follows/${encodeURIComponent(String(threadId))}`, 'DELETE')
 }
-export async function submitBannerApplication() {
-  return null
+
+// Collections (1=thread, 2=booklist)
+export async function getCollections(targetType = null) {
+  const q = targetType ? `?target_type=${targetType}` : ''
+  return fetchAPI(`/collections${q}`, 'GET')
+}
+export async function upsertCollection(targetType, targetId, note = null) {
+  return fetchAPI('/collections', 'POST', { target_type: targetType, target_id: String(targetId), note })
+}
+export async function removeCollection(targetType, targetId) {
+  return fetchAPI(`/collections/${targetType}/${encodeURIComponent(String(targetId))}`, 'DELETE')
+}
+
+// Booklists
+export async function listMyBooklists(keywords = '') {
+  const q = keywords ? `?keywords=${encodeURIComponent(keywords)}` : ''
+  return fetchAPI(`/booklist/list/my${q}`, 'GET')
+}
+export async function listPublicBooklists(keywords = '', collectedOnly = false) {
+  const params = new URLSearchParams()
+  if (keywords) params.set('keywords', keywords)
+  if (collectedOnly) params.set('search_by_collect', 'true')
+  const q = params.toString() ? `?${params}` : ''
+  return fetchAPI(`/booklist/list/page${q}`, 'GET')
+}
+export async function createBooklist(payload) {
+  return fetchAPI('/booklist/save', 'POST', payload)
+}
+export async function updateBooklist(booklistId, payload) {
+  return fetchAPI(`/booklist/update/${encodeURIComponent(String(booklistId))}`, 'PUT', payload)
+}
+export async function deleteBooklist(booklistId) {
+  return fetchAPI(`/booklist/delete/${encodeURIComponent(String(booklistId))}`, 'DELETE')
+}
+export async function getBooklistItems(booklistId, limit = 100, offset = 0) {
+  return fetchAPI(`/booklist/item/page/${encodeURIComponent(String(booklistId))}?limit=${limit}&offset=${offset}`, 'GET')
+}
+export async function addBooklistItems(booklistId, items) {
+  return fetchAPI(`/booklist/item/save/${encodeURIComponent(String(booklistId))}`, 'POST', { items })
+}
+export async function updateBooklistItem(itemId, payload) {
+  return fetchAPI(`/booklist/item/update/${encodeURIComponent(String(itemId))}`, 'PATCH', payload)
+}
+export async function removeBooklistItems(booklistId, threadIds) {
+  return fetchAPI(`/booklist/item/delete/${encodeURIComponent(String(booklistId))}`, 'DELETE', { thread_ids: threadIds.map(String) })
+}
+
+// Preferences
+export async function getPreferences(guildId = '0') {
+  return fetchAPI(`/preferences?guild_id=${encodeURIComponent(guildId)}`, 'GET')
+}
+export async function savePreferences(payload, guildId = '0') {
+  return fetchAPI(`/preferences?guild_id=${encodeURIComponent(guildId)}`, 'PUT', payload)
+}
+
+// Banners
+export async function getBanners(scope = '') {
+  const q = scope ? `?scope=${encodeURIComponent(scope)}` : ''
+  return fetchAPI(`/banner/list${q}`, 'GET')
+}
+export async function submitBannerApplication(payload) {
+  return fetchAPI('/banner/apply', 'POST', payload)
+}
+
+// Full-Site Data Export / Import
+export async function exportSiteData(scope = 'personal') {
+  return fetchAPI(`/data/export?scope=${encodeURIComponent(scope)}`, 'GET')
+}
+export async function importSiteData(payload, mode = 'merge', remapOwner = true) {
+  return fetchAPI(`/data/import?mode=${encodeURIComponent(mode)}&remap_owner=${remapOwner ? 'true' : 'false'}`, 'POST', payload)
 }

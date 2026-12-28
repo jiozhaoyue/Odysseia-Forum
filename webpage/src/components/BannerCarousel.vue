@@ -33,10 +33,10 @@
         <div class="flex items-end justify-between gap-4">
           <div class="flex-1 min-w-0">
             <h2 class="text-lg md:text-2xl font-bold text-white mb-1 drop-shadow-lg line-clamp-1">
-              {{ currentBanner?.title || '欢迎来到类脑索引' }}
+              {{ currentBanner?.title || 'Odysseia 索引站' }}
             </h2>
             <p class="text-xs text-gray-300 flex items-center gap-1 drop-shadow">
-              <span class="material-symbols-outlined text-xs text-yellow-400">star</span> 推荐
+              <AppIcon name="star" size-class="w-3.5 h-3.5 text-yellow-400" /> 推荐
             </p>
           </div>
           <div v-if="currentBanner?.thread_id" class="flex-shrink-0 flex items-center gap-2">
@@ -44,13 +44,13 @@
               @click.stop="openApp"
               class="bg-discord-primary hover:bg-discord-hover text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 shadow transition-all hover:shadow-discord-primary/30"
             >
-              <span class="material-symbols-outlined text-sm">open_in_new</span> APP
+              <AppIcon name="open_in_new" size-class="w-3.5 h-3.5" /> APP
             </button>
             <button
               @click.stop="openWeb"
               class="bg-discord-sidebar hover:bg-gray-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 border border-white/10 transition-colors"
             >
-              <span class="material-symbols-outlined text-sm">public</span> WEB
+              <AppIcon name="public" size-class="w-3.5 h-3.5" /> WEB
             </button>
           </div>
         </div>
@@ -58,11 +58,11 @@
 
       <!-- Nav -->
       <template v-if="displayBanners.length > 1">
-        <button class="banner-nav-btn left-3" @click="prevSlide">
-          <span class="material-symbols-outlined">chevron_left</span>
+        <button class="banner-nav-btn left-3" @click="prevSlide" aria-label="上一张">
+          <AppIcon name="chevron_left" size-class="w-5 h-5" />
         </button>
-        <button class="banner-nav-btn right-3" @click="nextSlide">
-          <span class="material-symbols-outlined">chevron_right</span>
+        <button class="banner-nav-btn right-3" @click="nextSlide" aria-label="下一张">
+          <AppIcon name="chevron_right" size-class="w-5 h-5" />
         </button>
         <div class="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-2 z-10">
           <button
@@ -77,27 +77,28 @@
 
       <!-- Collapse button -->
       <button class="banner-collapse-btn" @click="toggleCollapse" title="折叠/展开Banner">
-        <span class="material-symbols-outlined">expand_less</span>
+        <AppIcon name="expand_less" size-class="w-5 h-5" />
       </button>
 
       <!-- Apply button -->
       <button class="banner-apply-btn" @click="$emit('apply')" title="申请Banner展示位">
-        <span class="material-symbols-outlined">add_photo_alternate</span>
+        <AppIcon name="add_photo_alternate" size-class="w-4 h-4" />
         <span class="banner-apply-text">申请</span>
       </button>
     </div>
 
     <!-- Collapsed bar -->
     <div class="banner-collapsed-bar" @click="toggleCollapse">
-      <span class="material-symbols-outlined text-sm">image</span>
+      <AppIcon name="image" size-class="w-4 h-4" />
       <span>展开Banner</span>
-      <span class="material-symbols-outlined text-sm">expand_more</span>
+      <AppIcon name="expand_more" size-class="w-4 h-4" />
     </div>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import AppIcon from './AppIcon.vue'
 import { useAppStore } from '../stores/app'
 import { GUILD_ID } from '../config'
 import { getThreadDetail } from '../api'
@@ -111,7 +112,7 @@ let autoplayTimer = null
 
 const displayBanners = computed(() => {
   const b = store.banners || []
-  return b.length ? b : [{ title: '欢迎来到类脑索引', cover_image_url: '/banner.png', thread_id: null }]
+  return b.length ? b : [{ title: 'Odysseia 索引站', cover_image_url: '/banner.png', thread_id: null }]
 })
 
 const currentBanner = computed(() => displayBanners.value[currentIndex.value])

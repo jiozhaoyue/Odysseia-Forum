@@ -24,7 +24,7 @@ router.beforeEach(async (to) => {
   const auth = useAuthStore()
 
   if (to.name === 'login') {
-    if (auth.isLoggedIn) {
+    if (auth.verified || auth.token) {
       const valid = await auth.verifyAuth()
       if (valid) return { name: 'main' }
     }
@@ -32,6 +32,9 @@ router.beforeEach(async (to) => {
   }
 
   if (to.meta.requiresAuth && !auth.isLoggedIn) {
+    // Support cookie/header-based sessions (e.g. Cloudflare Access) before bouncing to /login.
+    const valid = await auth.verifyAuth()
+    if (valid) return true
     return { name: 'login', query: { redirect: to.fullPath } }
   }
 

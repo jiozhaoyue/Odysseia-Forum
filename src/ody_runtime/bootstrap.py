@@ -21,6 +21,8 @@ from ody_adapters.ratelimit.local_coordinator import LocalCoordinatorRateLimitCl
 from ody_adapters.search.postgres_fts import PostgresFTSSearchAdapter
 from ody_adapters.search.sqlite_fts5 import SQLiteFTS5SearchAdapter
 from ody_adapters.source.discord_rest import DiscordReadOnlyRestClient
+from ody_adapters.storage.personal_postgres import PostgresPersonalStore
+from ody_adapters.storage.personal_sqlite import SqlitePersonalStore
 from ody_adapters.storage.postgres import PostgresStorageAdapter
 from ody_adapters.storage.sqlite import SQLiteStorageAdapter
 from ody_adapters.tokenizer.cjk_bigram import CjkBigramTokenizer
@@ -188,6 +190,15 @@ def build_auth(settings: AppSettings, registry: AdapterRegistry = default_regist
 def build_media_cache(settings: AppSettings, registry: AdapterRegistry = default_registry) -> Any:
     register_builtin_adapters(registry)
     return registry.resolve("media", settings.media.adapter)(settings)
+
+
+def build_personal_store(settings: AppSettings) -> Any:
+    if settings.storage.adapter == "postgres":
+        return PostgresPersonalStore(settings.storage.dsn)
+    return SqlitePersonalStore(
+        resolve_db_path(settings),
+        busy_timeout_ms=settings.storage.busy_timeout_ms,
+    )
 
 
 def build_discord_client(
