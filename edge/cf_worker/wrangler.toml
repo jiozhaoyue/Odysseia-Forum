@@ -1,0 +1,22 @@
+name = "odysseia-indexer-api"
+main = "src/index.js"
+compatibility_date = "2025-05-01"
+
+[vars]
+AUTH_MODE = "cf_access" # cf_access | api_token | discord_oauth_cached
+FRONTEND_ORIGIN = "https://your-pages-domain.pages.dev"
+DISCORD_ROLE_CACHE_TTL_S = "21600"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "odysseia-index"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[[r2_buckets]]
+binding = "COVERS"
+bucket_name = "odysseia-covers"
+
+# Optional KV for cross-isolate role caching in discord_oauth_cached mode
+# [[kv_namespaces]]
+# binding = "ROLE_CACHE"
+# id = "REPLACE_WITH_KV_NAMESPACE_ID"

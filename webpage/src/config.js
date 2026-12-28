@@ -1,26 +1,11 @@
-export const GUILD_ID = '123'
+// Dynamic runtime config driven by Vite env vars (zero hardcoded guild/channel IDs).
+export const API_BASE = (import.meta.env.VITE_API_BASE || '/v1').replace(/\/+$/, '')
+export const AUTH_MODE = import.meta.env.VITE_AUTH_MODE || 'api_token' // cf_access | api_token | discord_oauth_cached
+export const SITE_TITLE = import.meta.env.VITE_SITE_TITLE || 'Odysseia 索引站'
+export const OAUTH_LOGIN_URL = import.meta.env.VITE_OAUTH_LOGIN_URL || `${API_BASE}/auth/login`
+export const OAUTH_LOGOUT_URL = import.meta.env.VITE_OAUTH_LOGOUT_URL || `${API_BASE}/auth/logout`
 
-export const CHANNEL_CATEGORIES = [
-  {
-    name: '分类1',
-    channels: [
-      { id: '122', name: '频道1' },
-    ],
-  },
-  {
-    name: '分类2',
-    channels: [
-      { id: '123', name: '频道2' },
-    ],
-  },
-]
-
+// Kept as empty defaults for compatibility with helper utilities that fall back to post.guild_id.
+export const GUILD_ID = ''
+export const CHANNEL_CATEGORIES = []
 export const CHANNELS = {}
-CHANNEL_CATEGORIES.forEach((cat) => {
-  cat.channels.forEach((ch) => {
-    CHANNELS[ch.id] = ch.name
-  })
-})
-
-export const CLIENT_ID = '123'
-export const AUTH_URL = 'http://localhost:10810/v1'

@@ -36,6 +36,9 @@ export-delta output since_seq="0":
 replay-delta input:
     {{python}} -m ody_runtime --profile {{profile}} replay-delta --input {{input}}
 
+push-d1:
+    {{python}} -m ody_runtime --profile {{profile}} push-d1
+
 reindex-fts:
     {{python}} -m ody_runtime --profile {{profile}} reindex-fts
 
@@ -44,6 +47,12 @@ serve host="127.0.0.1" port="8765" workers="1":
 
 export-openapi output="contracts/api.openapi.json":
     {{python}} -m ody_runtime export-openapi --output {{output}}
+
+check-edge:
+    node --check edge/cf_worker/src/index.js
+
+web-build:
+    cd webpage && npm run build
 
 lint:
     .venv/bin/ruff check src tests

@@ -16,12 +16,7 @@
     <!-- Header -->
     <div class="p-4 font-bold text-lg text-white border-b border-white/5 flex items-center justify-between">
       <div class="flex items-center gap-2.5">
-        <img
-          src="https://cdn.discordapp.com/icons/1134557553011998840/d419091a2a50009ddee0617ac43b0ead.png"
-          alt="类脑ΟΔΥΣΣΕΙΑ"
-          class="w-8 h-8 rounded-full ring-2 ring-discord-primary/30"
-        >
-        <span class="tracking-tight">类脑ΟΔΥΣΣΕΙΑ</span>
+        <span class="tracking-tight">{{ SITE_TITLE }}</span>
       </div>
       <button class="md:hidden text-discord-muted hover:text-white transition-colors" @click="store.toggleSidebar(false)">
         <span class="material-symbols-outlined">close</span>
@@ -70,21 +65,21 @@
         </button>
       </div>
 
-      <!-- Channel categories -->
-      <div v-for="category in CHANNEL_CATEGORIES" :key="category.name">
+      <!-- Dynamic channels from /v1/meta/channels -->
+      <div v-if="store.channels.length">
         <div class="mt-4 mb-2 px-3 text-[11px] font-bold text-discord-muted uppercase tracking-wider">
-          {{ category.name }}
+          已索引频道
         </div>
         <div class="space-y-0.5">
           <button
-            v-for="ch in category.channels"
+            v-for="ch in store.channels"
             :key="ch.id"
             class="nav-btn"
             :class="store.channelId === ch.id ? 'nav-btn-active' : 'nav-btn-inactive'"
             @click="store.selectChannel(ch.id)"
           >
-            <span class="material-symbols-outlined text-[18px]">{{ ch.icon || 'tag' }}</span>
-            <span>{{ ch.name }}</span>
+            <span class="material-symbols-outlined text-[18px]">tag</span>
+            <span class="truncate">{{ ch.name }}</span>
           </button>
         </div>
       </div>
@@ -93,23 +88,22 @@
     <!-- User Area -->
     <div class="p-3 bg-discord-element/50 border-t border-white/5">
       <div v-if="auth.user" class="flex items-center gap-2.5">
-        <img :src="auth.avatarUrl" class="w-8 h-8 rounded-full ring-2 ring-white/10">
         <div class="flex-1 min-w-0">
-          <div class="text-xs font-bold text-white truncate">{{ auth.user.global_name }}</div>
+          <div class="text-xs font-bold text-white truncate">{{ auth.user.global_name || auth.user.name || auth.user.id }}</div>
         </div>
         <button @click="auth.logout()" class="text-discord-muted hover:text-discord-red transition-colors p-1 rounded hover:bg-white/5">
           <span class="material-symbols-outlined text-[20px]">logout</span>
         </button>
       </div>
       <button v-else @click="auth.login()" class="w-full bg-discord-primary hover:bg-discord-hover text-white py-2.5 rounded-lg text-sm font-medium transition-colors">
-        Discord 登录
+        登录
       </button>
     </div>
   </aside>
 </template>
 
 <script setup>
-import { CHANNEL_CATEGORIES } from '../config'
+import { SITE_TITLE } from '../config'
 import { useAppStore } from '../stores/app'
 import { useAuthStore } from '../stores/auth'
 

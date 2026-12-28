@@ -7,7 +7,11 @@ from pathlib import Path
 from typing import Any
 
 from ody_adapters.auth.api_token import ApiTokenAuthProvider
+from ody_adapters.auth.cf_access import CloudflareAccessAuthProvider
+from ody_adapters.auth.discord_oauth_cached import DiscordOAuthCachedAuthProvider
+from ody_adapters.auth.local_auth import LocalAuthProvider
 from ody_adapters.auth.none import AnonymousAuthProvider
+from ody_adapters.media.cloudflare_r2 import CloudflareR2MediaCacheAdapter
 from ody_adapters.media.local_disk import LocalDiskMediaCacheAdapter
 from ody_adapters.queue.postgres_queue import PostgresJobQueueAdapter
 from ody_adapters.queue.sqlite_queue import SQLiteJobQueueAdapter
@@ -113,12 +117,20 @@ def register_builtin_adapters(registry: AdapterRegistry = default_registry) -> N
         "api_token",
         lambda settings: ApiTokenAuthProvider(env_var=settings.auth.api_token_env),
     )
+    registry.register("auth", "cf_access", lambda settings: CloudflareAccessAuthProvider())
+    registry.register("auth", "local_auth", lambda settings: LocalAuthProvider())
+    registry.register("auth", "discord_oauth_cached", lambda settings: DiscordOAuthCachedAuthProvider())
     registry.register("auth", "none", lambda settings: AnonymousAuthProvider())
 
     registry.register(
         "media",
         "local_disk",
         lambda settings: LocalDiskMediaCacheAdapter(resolve_data_root(settings)),
+    )
+    registry.register(
+        "media",
+        "cloudflare_r2",
+        lambda settings: CloudflareR2MediaCacheAdapter(),
     )
 
 

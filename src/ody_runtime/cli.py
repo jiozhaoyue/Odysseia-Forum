@@ -12,6 +12,7 @@ from typing import Any
 
 from ody_adapters.ratelimit.inprocess import RateLimitCore
 from ody_adapters.ratelimit.local_coordinator import make_coordinator_server, parse_host_port
+from ody_adapters.storage.d1 import CloudflareD1SyncTarget
 from ody_core.registry import default_registry
 from ody_core.settings import AppSettings, load_settings
 from ody_runtime.api.contracts import write_openapi_spec
@@ -32,6 +33,7 @@ from ody_runtime.roles.exporter import (
     import_snapshot_to_storage,
     replay_jsonl_to_storage,
 )
+from ody_runtime.roles.sync_worker import push_delta_to_d1
 from ody_runtime.roles.writer_daemon import (
     WriterDaemonClient,
     make_writer_server,
@@ -99,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     rep = sub.add_parser("replay-delta", help="Replay neutral JSONL archive into configured StorageAdapter")
     rep.add_argument("--input", required=True)
 
+    sub.add_parser("push-d1", help="Incrementally push changed rows to Cloudflare D1 with write-budget guard")
     sub.add_parser("reindex-fts", help="Manually rebuild pre-tokenized columns and FTS projection")
 
     srv = sub.add_parser("serve", help="Run stateless read-only FastAPI server")
@@ -262,6 +265,21 @@ def main(argv: list[str] | None = None) -> int:
                 input_path=Path(args.input),
                 storage=storage,
                 tokenizer=tokenizer,
+            )
+            _print_json({"status": "ok", **result})
+        finally:
+            storage.close()
+        return 0
+
+    if args.cmd == "push-d1":
+        storage = build_storage(settings)
+        try:
+            target = CloudflareD1SyncTarget()
+            result = push_delta_to_d1(
+                storage=storage,
+                target=target,
+                daily_write_budget=settings.sync.d1_daily_write_budget,
+                batch_rows=settings.sync.d1_batch_rows,
             )
             _print_json({"status": "ok", **result})
         finally:

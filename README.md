@@ -1,175 +1,61 @@
-# Odysseia Forum Search Bot
+# Odysseia Indexer (v2)
 
-Discord 论坛搜索机器人，支持智能索引、多维度搜索和用户偏好设置。
+无头、低权限、可插拔多数据库/多后端、支持多进程并发与防 429 的论坛元数据索引平台。
 
-## 🌟 主要功能
+架构提案与完整设计见 [docs/rfcs/headless-indexer-architecture.md](docs/rfcs/headless-indexer-architecture.md)，API 唯一契约真源见 [contracts/api.openapi.json](contracts/api.openapi.json)，逻辑表结构见 [contracts/schema.logical.json](contracts/schema.logical.json)。
 
-### 📚 智能索引系统
-- **批量构建**：支持对整个论坛频道（包括归档帖子）进行批量索引
-- **实时更新**：监听已索引频道的帖子创建、更新、删除、标签、反应数等事件，从而自动更新索引
+## 架构概览
 
-### 🔍 多维度搜索
-- **标签搜索**：支持正选/反选模式，AND/OR逻辑
-- **关键词搜索**：支持标题和内容搜索，AND/OR逻辑
-- **作者过滤**：支持只看指定作者或屏蔽指定作者
-- **范围过滤**：支持按发帖时间/活跃时间/反应数/发言数筛选
-- **频道范围**：支持单频道或多频道搜索
+- `src/ody_core/`：纯领域核心（DTO、7 大 `Protocol` Ports、字段级无损合并、UCB1 排序、重建帖容错解析、PNG `chara`/`ccv3` 解析、分层配置与插件注册表；AST 门禁禁止导入任何驱动/HTTP/Web 框架）。
+- `src/ody_adapters/`：完全解耦的可插拔适配器（各端口目录零交叉引用）：
+  - `source`: `discord_rest`（低权只读，仅需 `View Channel` + `Read Message History`）、`external_snapshot`（兼容 `odysseia-crawler` SQLite 只读导入）
+  - `storage`: `sqlite`（WAL + 零启动重建）、`postgres`（`tsvector` + GIN）、`d1`（带日写入预算保护）、`jsonl`（中性冷备/回放）
+  - `search`: `sqlite_fts5`、`postgres_fts`
+  - `queue`: `sqlite_queue`（原子租约）、`postgres_queue`（`FOR UPDATE SKIP LOCKED`）
+  - `ratelimit`: `inprocess`、`local_coordinator`（多进程共享令牌桶/熔断）、`http_egress_proxy`（统一出口代理）
+  - `auth`: `cf_access`、`local_auth`（`scrypt` + HMAC）、`api_token`、`discord_oauth_cached`（TTL 缓存）、`none`（仅回环）
+  - `media`: `local_disk`、`cloudflare_r2`（WebP 缩略封面压缩）
+  - `tokenizer`: `rjieba`（默认）、`cjk_bigram`（零额外依赖）
+- `src/ody_runtime/`：多进程角色（`discover` / `worker` / `writer` / `ratelimit-daemon` / `push-d1` / `serve`）与统一 CLI `odysseia`。
+- `edge/cf_worker/`：Cloudflare Worker 边缘只读 API（同构实现 OpenAPI v2，D1 FTS5 + `Intl.Segmenter` + R2 + 三模鉴权）。
+- `webpage/`：唯一 Vue 3 前端基座（动态拉取 `/v1/meta/channels`，对接三模鉴权与限速封面刷新）。
 
-### 🧠 智能排序算法
-- **综合排序**：基于 UCB1 算法，计算帖子的“实力”（平均反应）和“潜力”（曝光机会）
-- **多种排序**：支持按时间、活跃度、反应数、回复数等多种方式排序
-- **可配置权重**：管理员可调整排序算法的各项参数
+## 环境准备（唯一依赖真源）
 
-### 👤 用户偏好系统
-- **搜索偏好**：保存用户的作者、时间、标签、关键词偏好
-- **显示设置**：支持缩略图/大图预览模式
-- **结果数量**：可自定义每页显示的搜索结果数量
-
-## 📋 系统要求
-
-- Python 3.11+
-
-## 🚀 快速开始
-
-### 1. 克隆项目
-```bash
-git clone https://github.com/your-username/Odysseia-Forum.git
-
-cd Odysseia-Forum
-```
-
-### 2. 配置文件
-根据 `config.example.json` 创建你自己的 `config.json` 文件，并填入你的Discord机器人Token。
-
-### 3. 一键启动 (linux 运行)
-我们提供了一个一键启动脚本 `start.sh`
+依赖与运行时锁定在 `.python-version`（`3.12`）、`pyproject.toml` 与 `uv.lock`：
 
 ```bash
-# 首次运行前，请赋予脚本执行权限
-chmod +x ./start.sh
-
-# 执行脚本
-./start.sh
+just setup        # 执行 uv sync --all-extras --dev
+just doctor       # 校验配置、已注册适配器与多进程限流安全约束
+just lint         # ruff check src tests
+just test         # pytest -v
+just check-edge   # node --check edge/cf_worker/src/index.js
+just web-build    # cd webpage && npm run build
 ```
 
-### 脚本高级用法
-- **仅设置环境**: `./start.sh setup`
-- **重启机器人**: `./start.sh restart`
-- **查看帮助**: `./start.sh --help`
+## 常用命令（`justfile` 单入口）
 
-### 4. 手动运行 ( windows/linux 运行)
+```bash
+just migrate
+just import-snapshot /path/to/external-snapshot.db
+just export-delta /path/to/delta.jsonl 0
+just replay-delta /path/to/delta.jsonl
+ODY_PROFILE=fast just ratelimit-daemon
+ODY_PROFILE=fast just writer
+ODY_PROFILE=fast just worker crawl 2
+just push-d1
+just serve 127.0.0.1 8765 1
+```
 
-如果你不想使用 `start.sh` 脚本，可以按照以下步骤手动运行机器人：
+## 四种部署形态模板
 
-1.  创建虚拟环境并安装项目 (若为首次运行)
-    ```bash
-    # 首次运行前，请下载 uv
-    pip install uv
+- **形态 A（本机/VPS 无 root 常驻）**：[deploy/systemd-user/README.md](deploy/systemd-user/README.md)
+- **形态 B（混合云免费公网 24h）**：[deploy/cloudflare/README.md](deploy/cloudflare/README.md)
+- **形态 C（全容器化多组件编排）**：[deploy/compose/compose.yaml](deploy/compose/compose.yaml)
+- **形态 D（定时增量 / 可选 CI）**：[deploy/cron/odysseia-sync.sh](deploy/cron/odysseia-sync.sh) / [deploy/cron/github-actions.yml](deploy/cron/github-actions.yml)
 
-    # 使用 uv 创建虚拟环境
-    uv venv
+> 代码与数据硬分离：数据库、缓存封面、密钥一律置于 `$ODY_DATA_ROOT` 或环境变量，严禁提交进代码仓。
 
-    # 安装项目及其依赖
-    uv pip install -e .
-    ```
+## 许可证
 
-2.  运行机器人 (后续运行)
-    ```bash
-    uv run bot_main.py
-    ```
-
-
-## 📖 使用指南
-
-### 基础设置
-
-1. **邀请机器人**：确保机器人有以下权限：
-   - 查看频道
-   - 发送消息
-   - 嵌入链接
-   - 读取消息历史
-
-2. **构建索引**：在论坛频道中使用 `/构建索引` 命令
-
-3. **创建公开搜索** : 使用 `/创建公开全局搜索` 或 `/创建频道搜索` 命令，创建公开搜索面板
-
-#### 搜索界面说明
-- **关键词**：设置包含/排除的关键词
-- **排序**：选择排序方式和方向
-
-## 📝 命令列表
-
-### 用户命令
-
-#### 搜索相关 (/命令)
-- `/全局搜索` - 开始一次仅自己可见的全局搜索
-- `/搜索作者 [作者]` - 搜索指定作者的帖子
-
-#### 搜索相关 (app命令，右键点击用户头像)
-- `搜索作品` - 搜索该用户的全部作品
-- `加入搜索屏蔽` - 加入屏蔽列表，搜索时不会搜索到该用户的作品
-- `移出搜索屏蔽` - 移出搜索屏蔽
-
-
-#### 偏好设置
-- `/搜索偏好 作者` - 管理作者偏好（只看/屏蔽/取消屏蔽/清空）
-- `/搜索偏好 设置` - 设置搜索时间范围、预览图显示方式（缩略图/大图）、标签、关键词、每页显示结果数
-
-#### 标签系统
-- `/标签评价` - 对当前帖子的标签进行点赞/点踩
-
-### 管理员命令
-
-#### 索引/面板管理
-- `/构建索引` - 对当前论坛频道构建索引
-- `/创建公开全局搜索` - 创建全局搜索面板
-- `/创建频道搜索` - 在当前帖子内创建频道搜索按钮
-
-#### 配置
-- `/配置 全局设置` - 配置搜索排序算法参数
-- `/配置 互斥标签组` - 配置互斥标签组
-
-## ⚙️ 排序算法说明
-
-### 综合排序算法 (UCB1)
-
-我们采用 UCB1 (Upper Confidence Bound) 算法
-
-- **利用 (Exploitation)**：帖子获得的反应数越多，其“实力分”就越高。
-- **探索 (Exploration)**：帖子被展示的次数越少，其“机会分”就越高，从而获得更多曝光机会。
-
-**最终分数** = `实力分 + 机会分`
-
-这个机制确保了高质量的帖子能保持高排名，同时新帖子或被埋没的旧帖子也有机会被重新发现。
-
-## 🔧 配置参数
-
-### UCB1 算法
-- `UCB1_STRENGTH_WEIGHT` (W): 实力权重，放大帖子自身实力（平均反应数）在总分中的占比。
-- `UCB1_EXPLORATION_FACTOR` (C): 探索因子，控制对新内容和不确定内容的探索力度。
-
-[UCB1 算法解释](docs/RANKING_ALGORITHM.md)
-
-## 🤝 贡献指南
-
-1. Fork 本项目
-2. 创建功能分支 (`git checkout -b feature/AmazingFeature`)
-3. 提交更改 (`git commit -m 'Add some AmazingFeature'`)
-4. 推送到分支 (`git push origin feature/AmazingFeature`)
-5. 创建 Pull Request
-
-> 本项目推荐使用 uv 进行项目管理  
-> [ uv 中文指南](https://hellowac.github.io/uv-zh-cn/)
-
-## 📄 许可证
-
-本项目采用 MIT 许可证 - 查看 [LICENSE](LICENSE) 文件了解详情
-
-## 🐛 问题反馈
-
-如果您遇到任何问题或有功能建议，请在 [Issues](https://github.com/your-username/Odysseia-Forum/issues) 页面提交。
-
----
-
-**注意**：使用前请确保您已阅读Discord的服务条款和机器人使用政策。
-
+MIT

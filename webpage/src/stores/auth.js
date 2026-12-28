@@ -1,23 +1,21 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { checkAuth as apiCheckAuth, setToken, getToken, setUnauthorizedHandler } from '../api'
-import { AUTH_URL } from '../config'
+import { AUTH_MODE, OAUTH_LOGIN_URL, OAUTH_LOGOUT_URL } from '../config'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref(null)
   const token = ref(getToken())
+  const verified = ref(false)
 
-  const isLoggedIn = computed(() => !!token.value)
+  const isLoggedIn = computed(() => verified.value || !!token.value)
   const avatarUrl = computed(() => {
-    if (!user.value) return null
-    return user.value.avatar
-      ? `https://cdn.discordapp.com/avatars/${user.value.id}/${user.value.avatar}.png`
-      : 'https://cdn.discordapp.com/embed/avatars/0.png'
+    if (!user.value) return ''
+    if (user.value.avatar_url) return user.value.avatar_url
+    return ''
   })
 
   function handleAuthHash() {
-    // Token is already extracted from hash in main.js before router init.
-    // Here we just sync the in-memory state from localStorage.
     const stored = getToken()
     if (stored && stored !== token.value) {
       token.value = stored
@@ -26,26 +24,35 @@ export const useAuthStore = defineStore('auth', () => {
     return false
   }
 
+  function applyToken(newToken) {
+    setToken(newToken)
+    token.value = newToken || ''
+  }
+
   async function verifyAuth() {
-    if (!token.value) return false
     const d = await apiCheckAuth()
     if (d && d.loggedIn) {
       user.value = d.user
+      verified.value = true
       return true
     }
+    verified.value = false
     return false
   }
 
   function login() {
-    window.location.href = `${AUTH_URL}/auth/login`
+    if (AUTH_MODE === 'discord_oauth_cached') {
+      window.location.href = OAUTH_LOGIN_URL
+    }
   }
 
   function logout(redirect = true) {
-    setToken(null)
-    token.value = null
+    setToken('')
+    token.value = ''
     user.value = null
-    if (redirect) {
-      window.location.href = `${AUTH_URL}/auth/logout`
+    verified.value = false
+    if (redirect && AUTH_MODE === 'discord_oauth_cached') {
+      window.location.href = OAUTH_LOGOUT_URL
     }
   }
 
@@ -57,7 +64,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   return {
-    user, token, isLoggedIn, avatarUrl,
-    handleAuthHash, verifyAuth, login, logout, setupUnauthorizedHandler,
+    user, token, verified, isLoggedIn, avatarUrl,
+    handleAuthHash, applyToken, verifyAuth, login, logout, setupUnauthorizedHandler,
   }
 })

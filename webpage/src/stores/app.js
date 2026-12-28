@@ -2,6 +2,8 @@ import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import {
   searchPosts,
+  getChannels,
+  getTags,
   getFollows,
   getUnreadCount,
   markFollowsViewed as apiMarkViewed,
@@ -12,6 +14,7 @@ export const useAppStore = defineStore('app', () => {
   // View state
   const view = ref('search')
   const channelId = ref(null)
+  const channels = ref([])
   const sidebarOpen = ref(false)
 
   // Search params
@@ -617,8 +620,23 @@ export const useAppStore = defineStore('app', () => {
     view.value === 'search' && results.value.length > 0 && results.value.length < totalResults.value
   )
 
+  async function loadChannels() {
+    const data = await getChannels()
+    if (Array.isArray(data)) {
+      channels.value = data.map((c) => ({
+        id: String(c.channel_id ?? c.id),
+        name: c.name || String(c.channel_id ?? c.id),
+        tags: Array.isArray(c.available_tags) ? c.available_tags : [],
+      }))
+    }
+    const tagsRes = await getTags(channelId.value || '', 200)
+    if (tagsRes && Array.isArray(tagsRes.tags) && !availableTags.value.length) {
+      availableTags.value = tagsRes.tags.map((t) => t.name)
+    }
+  }
+
   return {
-    view, channelId, sidebarOpen,
+    view, channelId, channels, sidebarOpen,
     query, dateStart, dateEnd, activeStart, activeEnd,
     reactionMin, reactionMax, sortMethod, sortOrder,
     advancedFilterVisible, hasAdvancedFilters,
@@ -642,6 +660,6 @@ export const useAppStore = defineStore('app', () => {
     applyAuthorSearch, clearAdvancedFilters,
     saveStateToUrl, loadStateFromUrl,
     saveBrowseState, tryResumeBrowse, acceptResume, rejectResume, dismissResume,
-    restoreBrowseState,
+    restoreBrowseState, loadChannels,
   }
 })

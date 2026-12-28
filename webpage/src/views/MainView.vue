@@ -96,17 +96,13 @@ onMounted(async () => {
   auth.setupUnauthorizedHandler(router)
   store.loadStateFromUrl()
 
-  if (!auth.isLoggedIn) {
-    router.push({ name: 'login', query: { redirect: window.location.href } })
-    return
-  }
-
   const valid = await auth.verifyAuth()
   if (!valid) {
     router.push({ name: 'login', query: { redirect: window.location.href } })
     return
   }
 
+  await store.loadChannels()
   store.refreshUnreadCount()
   store.followNeedsRefresh = true
   store.tryResumeBrowse(store.channelId)
