@@ -18,6 +18,15 @@ migrate:
 import-snapshot source_db:
     {{python}} -m ody_runtime --profile {{profile}} import-snapshot --source-db {{source_db}}
 
+import-full-archive source_db:
+    {{python}} -m ody_runtime --profile {{profile}} import-full-archive --source-db {{source_db}}
+
+export-git-archive output_dir:
+    {{python}} -m ody_runtime --profile {{profile}} export-git-archive --output-dir {{output_dir}}
+
+capture-thread thread_id:
+    {{python}} -m ody_runtime --profile {{profile}} capture-thread --thread-id {{thread_id}}
+
 discover:
     {{python}} -m ody_runtime --profile {{profile}} discover
 

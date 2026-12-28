@@ -12,6 +12,7 @@ from typing import Any
 
 from ody_adapters.ratelimit.inprocess import RateLimitCore
 from ody_adapters.ratelimit.local_coordinator import make_coordinator_server, parse_host_port
+from ody_adapters.storage.archive_sqlite import SQLiteArchiveStore
 from ody_adapters.storage.d1 import CloudflareD1SyncTarget, export_sqlite_to_d1_sql
 from ody_core.registry import default_registry
 from ody_core.settings import AppSettings, load_settings
@@ -84,6 +85,16 @@ def main(argv: list[str] | None = None) -> int:
 
     imp = sub.add_parser("import-snapshot", help="Read-only import external snapshot SQLite")
     imp.add_argument("--source-db", required=True, help="External snapshot SQLite path")
+
+    imp_full = sub.add_parser("import-full-archive", help="Import index + all 10 full-archive tables from ody.sqlite3 with 1:1 count audit")
+    imp_full.add_argument("--source-db", required=True, help="Source crawler SQLite path")
+
+    ega = sub.add_parser("export-git-archive", help="Export pure-text structured JSON archive for Git and Google Drive sync")
+    ega.add_argument("--output-dir", required=True, help="Target directory for pure-text archive files")
+
+    cap = sub.add_parser("capture-thread", help="Targeted on-demand full message/pin capture for specific thread ID(s)")
+    cap.add_argument("--thread-id", action="append", required=True, help="Target Discord thread ID (repeatable)")
+    cap.add_argument("--max-pages", type=int, default=50, help="Max 100-message pages per thread")
 
     sub.add_parser("discover", help="Discover active/archived threads and enqueue idempotent jobs")
 
@@ -181,6 +192,113 @@ def main(argv: list[str] | None = None) -> int:
             _print_json({"status": "ok", **result})
         finally:
             storage.close()
+        return 0
+
+    if args.cmd == "import-full-archive":
+        tokenizer = build_tokenizer(settings)
+        storage = build_storage(settings)
+        db_path = resolve_db_path(settings)
+        archive = SQLiteArchiveStore(db_path)
+        try:
+            storage.migrate()
+            index_res = asyncio.run(
+                import_snapshot_to_storage(
+                    source_db=args.source_db,
+                    storage=storage,
+                    tokenizer=tokenizer,
+                    data_root=resolve_data_root(settings),
+                )
+            )
+            archive_res = archive.import_from_crawler_db(args.source_db)
+            _print_json(
+                {
+                    "status": "ok" if archive_res["all_matched"] else "mismatch",
+                    "db_path": str(db_path),
+                    "index": index_res,
+                    "archive": archive_res,
+                }
+            )
+            return 0 if archive_res["all_matched"] else 1
+        finally:
+            archive.close()
+            storage.close()
+
+    if args.cmd == "export-git-archive":
+        archive = SQLiteArchiveStore(resolve_db_path(settings), read_only=True)
+        try:
+            counts = archive.export_git_archive(args.output_dir)
+            _print_json(
+                {
+                    "status": "ok",
+                    "output_dir": str(Path(args.output_dir).expanduser().resolve()),
+                    "counts": counts,
+                }
+            )
+        finally:
+            archive.close()
+        return 0
+
+    if args.cmd == "capture-thread":
+        limiter = build_ratelimiter(settings)
+        client = build_discord_client(settings, limiter)
+        archive = SQLiteArchiveStore(resolve_db_path(settings))
+        try:
+            archive.migrate()
+
+            async def _capture_all() -> dict[str, dict[str, int]]:
+                stats: dict[str, dict[str, int]] = {}
+                for tid in args.thread_id:
+                    fetched_msgs: list[dict[str, Any]] = []
+                    before: str | None = None
+                    for _ in range(max(1, args.max_pages)):
+                        params = {"limit": "100"}
+                        if before:
+                            params["before"] = before
+                        page = await client._request_json("GET", f"/channels/{tid}/messages", params=params)
+                        if not isinstance(page, list) or not page:
+                            break
+                        for m in page:
+                            author = m.get("author") or {}
+                            fetched_msgs.append(
+                                {
+                                    "message_id": str(m.get("id", "")),
+                                    "thread_id": str(tid),
+                                    "channel_id": str(m.get("channel_id") or tid),
+                                    "author_id": str(author.get("id") or ""),
+                                    "author_name": str(author.get("username") or ""),
+                                    "author_display": str(author.get("global_name") or author.get("username") or ""),
+                                    "author_is_bot": 1 if author.get("bot") else 0,
+                                    "content": str(m.get("content") or ""),
+                                    "attachments_json": json.dumps(m.get("attachments") or [], ensure_ascii=False),
+                                    "embeds_json": json.dumps(m.get("embeds") or [], ensure_ascii=False),
+                                    "is_pinned": 1 if m.get("pinned") else 0,
+                                    "has_attachment": 1 if (m.get("attachments") or []) else 0,
+                                    "has_embed": 1 if (m.get("embeds") or []) else 0,
+                                    "raw_json": json.dumps(m, ensure_ascii=False),
+                                }
+                            )
+                        before = str(page[-1].get("id") or "")
+                        if len(page) < 100 or not before:
+                            break
+                    written_m = archive.upsert_messages(fetched_msgs)
+                    pins_raw = await client._request_json("GET", f"/channels/{tid}/pins")
+                    pin_rows = [
+                        {
+                            "thread_id": str(tid),
+                            "message_id": str(p.get("id", "")),
+                            "author_name": str((p.get("author") or {}).get("username") or ""),
+                            "content": str(p.get("content") or ""),
+                        }
+                        for p in (pins_raw if isinstance(pins_raw, list) else [])
+                    ]
+                    written_p = archive.upsert_pins(pin_rows)
+                    stats[str(tid)] = {"messages": written_m, "pins": written_p}
+                return stats
+
+            res = asyncio.run(_capture_all())
+            _print_json({"status": "ok", "captured": res})
+        finally:
+            archive.close()
         return 0
 
     if args.cmd == "discover":

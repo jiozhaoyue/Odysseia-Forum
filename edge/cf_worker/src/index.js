@@ -1229,6 +1229,141 @@ async function handlePersonalRoutes(url, request, env, principal) {
   return null;
 }
 
+
+async function handleArchiveRoutes(url, request, env) {
+  if (request.method !== "GET") return null;
+  const db = env.DB;
+
+  if (url.pathname === "/v1/archive/summary") {
+    const [t, c, cv, r, s, p] = await Promise.all([
+      db.prepare("SELECT COUNT(*) AS cnt FROM threads WHERE is_deleted = 0").first(),
+      db.prepare("SELECT COUNT(*) AS cnt FROM cards").first().catch(() => ({ cnt: 0 })),
+      db.prepare("SELECT COUNT(*) AS cnt FROM card_versions").first().catch(() => ({ cnt: 0 })),
+      db.prepare("SELECT COUNT(*) AS cnt FROM reviews").first().catch(() => ({ cnt: 0 })),
+      db.prepare("SELECT COUNT(*) AS cnt FROM shortlist").first().catch(() => ({ cnt: 0 })),
+      db.prepare("SELECT COUNT(*) AS cnt FROM thread_pins").first().catch(() => ({ cnt: 0 })),
+    ]);
+    return jsonResponse({
+      threads: Number(t?.cnt || 0),
+      cards: Number(c?.cnt || 0),
+      card_versions: Number(cv?.cnt || 0),
+      reviews: Number(r?.cnt || 0),
+      shortlist: Number(s?.cnt || 0),
+      pins: Number(p?.cnt || 0),
+    }, 200, request, env);
+  }
+
+  if (url.pathname === "/v1/cards") {
+    const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") || 100)));
+    const status = (url.searchParams.get("status") || "").trim();
+    const q = (url.searchParams.get("q") || "").trim();
+    const where = [];
+    const params = [];
+    if (status) { where.push("status = ?"); params.push(status); }
+    if (q) { where.push("(card_name LIKE ? OR notes LIKE ? OR asset_rel_path LIKE ?)"); const like = `%%`; params.push(like, like, like); }
+    const sql = `SELECT * FROM cards ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY updated_ms DESC LIMIT ?`;
+    params.push(limit);
+    const res = await db.prepare(sql).bind(...params).all();
+    return jsonResponse({ items: res.results || [], total: (res.results || []).length }, 200, request, env);
+  }
+
+  if (url.pathname === "/v1/reviews") {
+    const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") || 100)));
+    const lane = (url.searchParams.get("lane") || "").trim();
+    const verdict = (url.searchParams.get("verdict") || "").trim();
+    const where = [];
+    const params = [];
+    if (lane) { where.push("lane = ?"); params.push(lane); }
+    if (verdict) { where.push("verdict = ?"); params.push(verdict); }
+    const sql = `SELECT * FROM reviews ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY rank_score DESC LIMIT ?`;
+    params.push(limit);
+    const res = await db.prepare(sql).bind(...params).all();
+    return jsonResponse({ items: res.results || [], total: (res.results || []).length }, 200, request, env);
+  }
+
+  if (url.pathname === "/v1/shortlist") {
+    const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit") || 100)));
+    const lane = (url.searchParams.get("lane") || "").trim();
+    const res = lane
+      ? await db.prepare("SELECT * FROM shortlist WHERE lane = ? ORDER BY rank ASC LIMIT ?").bind(lane, limit).all()
+      : await db.prepare("SELECT * FROM shortlist ORDER BY lane ASC, rank ASC LIMIT ?").bind(limit).all();
+    return jsonResponse({ items: res.results || [], total: (res.results || []).length }, 200, request, env);
+  }
+
+  if (url.pathname.startsWith("/v1/threads/") && url.pathname.endsWith("/archive")) {
+    const tid = decodeURIComponent(url.pathname.slice("/v1/threads/".length, -"/archive".length));
+    const [card, versions, review, shortlistRows, pins] = await Promise.all([
+      db.prepare("SELECT * FROM cards WHERE thread_id = ?").bind(tid).first().catch(() => null),
+      db.prepare("SELECT * FROM card_versions WHERE thread_id = ? ORDER BY is_latest DESC, version_key DESC").bind(tid).all().catch(() => ({ results: [] })),
+      db.prepare("SELECT * FROM reviews WHERE thread_id = ?").bind(tid).first().catch(() => null),
+      db.prepare("SELECT * FROM shortlist WHERE thread_id = ? ORDER BY lane ASC, rank ASC").bind(tid).all().catch(() => ({ results: [] })),
+      db.prepare("SELECT * FROM thread_pins WHERE thread_id = ? ORDER BY ts_ms ASC").bind(tid).all().catch(() => ({ results: [] })),
+    ]);
+    return jsonResponse({
+      thread_id: tid,
+      card: card || null,
+      card_versions: versions.results || [],
+      review: review || null,
+      shortlist: shortlistRows.results || [],
+      pins: pins.results || [],
+    }, 200, request, env);
+  }
+
+  return null;
+}
+
+async function runScheduledIndexSync(env) {
+  const token = String(env.DISCORD_BOT_TOKEN || "").trim();
+  const rawChannels = String(env.DISCORD_FORUM_CHANNEL_IDS || "").trim();
+  if (!token || !rawChannels) {
+    return { skipped: true, reason: "DISCORD_BOT_TOKEN or DISCORD_FORUM_CHANNEL_IDS not configured" };
+  }
+  const channelIds = rawChannels.split(",").map((s) => s.trim()).filter(Boolean);
+  const headers = { Authorization: `Bot `, "User-Agent": "OdysseiaIndexer/2.0" };
+  const nowIso = new Date().toISOString();
+  let synced = 0;
+
+  for (const cid of channelIds) {
+    const resp = await fetch(`https://discord.com/api/v10/channels//threads/archived/public?limit=50`, { headers });
+    if (!resp.ok) continue;
+    const data = await resp.json();
+    const threads = Array.isArray(data?.threads) ? data.threads : [];
+    for (const th of threads) {
+      const tid = String(th.id || "");
+      if (!tid) continue;
+      const title = String(th.name || "");
+      const titleTokens = tokenizeQuery(title).join(" ");
+      await env.DB.prepare(
+        `INSERT INTO threads (
+          thread_id, guild_id, channel_id, author_id, title, created_at, last_active_at,
+          is_archived, reply_count, title_tokens, primary_source, updated_at, is_deleted
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cf_cron', ?, 0)
+        ON CONFLICT(thread_id) DO UPDATE SET
+          title = excluded.title,
+          last_active_at = COALESCE(excluded.last_active_at, threads.last_active_at),
+          is_archived = excluded.is_archived,
+          reply_count = MAX(threads.reply_count, excluded.reply_count),
+          title_tokens = excluded.title_tokens,
+          updated_at = excluded.updated_at`
+      ).bind(
+        tid,
+        String(th.guild_id || ""),
+        String(th.parent_id || cid),
+        String(th.owner_id || ""),
+        title,
+        th.thread_metadata?.create_timestamp || null,
+        th.thread_metadata?.archive_timestamp || nowIso,
+        th.thread_metadata?.archived ? 1 : 0,
+        Number(th.message_count || 0),
+        titleTokens,
+        nowIso,
+      ).run();
+      synced += 1;
+    }
+  }
+  return { skipped: false, synced, channels: channelIds.length };
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
@@ -1239,8 +1374,23 @@ export default {
     const isApi = url.pathname.startsWith("/v1/");
 
     if (url.pathname === "/v1/health" && request.method === "GET") {
-      const row = await env.DB.prepare("SELECT COUNT(*) AS cnt FROM threads").first();
-      return jsonResponse({ status: "ok", adapter: "d1", r2_enabled: Boolean(env.COVERS), thread_count: Number(row?.cnt || 0) }, 200, request, env);
+      const [row, cardRow, revRow, slRow, pinRow] = await Promise.all([
+        env.DB.prepare("SELECT COUNT(*) AS cnt FROM threads").first(),
+        env.DB.prepare("SELECT COUNT(*) AS cnt FROM cards").first().catch(() => ({ cnt: 0 })),
+        env.DB.prepare("SELECT COUNT(*) AS cnt FROM reviews").first().catch(() => ({ cnt: 0 })),
+        env.DB.prepare("SELECT COUNT(*) AS cnt FROM shortlist").first().catch(() => ({ cnt: 0 })),
+        env.DB.prepare("SELECT COUNT(*) AS cnt FROM thread_pins").first().catch(() => ({ cnt: 0 })),
+      ]);
+      return jsonResponse({
+        status: "ok",
+        adapter: "d1",
+        r2_enabled: Boolean(env.COVERS),
+        thread_count: Number(row?.cnt || 0),
+        card_count: Number(cardRow?.cnt || 0),
+        review_count: Number(revRow?.cnt || 0),
+        shortlist_count: Number(slRow?.cnt || 0),
+        pin_count: Number(pinRow?.cnt || 0),
+      }, 200, request, env);
     }
 
     // Fail-closed authentication on ALL /v1/* routes AND static assets when AUTH_MODE === "cf_access"
@@ -1297,6 +1447,9 @@ export default {
     if (url.pathname === "/v1/search" && request.method === "POST") {
       return handleSearch(request, env);
     }
+
+    const archiveRes = await handleArchiveRoutes(url, request, env);
+    if (archiveRes) return archiveRes;
 
     if (url.pathname.startsWith("/v1/threads/") && request.method === "GET") {
       const tid = decodeURIComponent(url.pathname.slice("/v1/threads/".length));
@@ -1355,5 +1508,8 @@ export default {
     if (personalRes) return personalRes;
 
     return jsonResponse({ detail: "Not found" }, 404, request, env);
+  },
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(runScheduledIndexSync(env));
   },
 };

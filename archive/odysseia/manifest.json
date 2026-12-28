@@ -1,0 +1,25 @@
+{
+  "schema": "odysseia-git-archive-v1",
+  "exported_at": "2026-12-28T23:44:57.065161+00:00",
+  "exported_counts": {
+    "cards": 51,
+    "card_versions": 1076,
+    "reviews": 348,
+    "shortlist": 68,
+    "thread_pins": 1805,
+    "archive_ledger": 51,
+    "threads": 658
+  },
+  "local_full_db_counts": {
+    "archive_meta": 1,
+    "thread_messages": 1549246,
+    "thread_pins": 1805,
+    "cards": 51,
+    "card_versions": 1076,
+    "reviews": 348,
+    "shortlist": 68,
+    "crawl_jobs": 1396,
+    "archive_ledger": 51,
+    "crawl_run_log": 1180
+  }
+}

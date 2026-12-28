@@ -190,6 +190,88 @@ CREATE TABLE IF NOT EXISTS banner_items (
     display_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
+
+-- Lightweight cloud metadata/archive index tables (full 1.55M messages stay local + Drive backup)
+CREATE TABLE IF NOT EXISTS thread_pins (
+    thread_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    ts_ms INTEGER NOT NULL DEFAULT 0,
+    author_name TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    fetched_ms INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (thread_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_d1_tp_thread ON thread_pins(thread_id);
+
+CREATE TABLE IF NOT EXISTS cards (
+    thread_id TEXT PRIMARY KEY,
+    folder TEXT NOT NULL DEFAULT '',
+    asset_rel_path TEXT NOT NULL DEFAULT '',
+    card_name TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    png_path TEXT NOT NULL DEFAULT '',
+    json_path TEXT NOT NULL DEFAULT '',
+    json_bytes INTEGER NOT NULL DEFAULT 0,
+    download_cmd TEXT NOT NULL DEFAULT '',
+    passwords TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    updated_ms INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_d1_cards_status ON cards(status);
+
+CREATE TABLE IF NOT EXISTS card_versions (
+    thread_id TEXT NOT NULL,
+    version_key TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    filename TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL DEFAULT '',
+    sha256 TEXT NOT NULL DEFAULT '',
+    size INTEGER NOT NULL DEFAULT 0,
+    is_latest INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL DEFAULT 'known',
+    saved_path TEXT NOT NULL DEFAULT '',
+    fetched_ms INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (thread_id, version_key)
+);
+CREATE INDEX IF NOT EXISTS idx_d1_cv_thread ON card_versions(thread_id, is_latest);
+
+CREATE TABLE IF NOT EXISTS reviews (
+    thread_id TEXT PRIMARY KEY,
+    lane TEXT NOT NULL DEFAULT '',
+    rank_score REAL NOT NULL DEFAULT 0,
+    verdict TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    obtain TEXT NOT NULL DEFAULT '',
+    obtain_note TEXT NOT NULL DEFAULT '',
+    fit_original INTEGER NOT NULL DEFAULT 0,
+    fit_nsfw INTEGER NOT NULL DEFAULT 0,
+    fit_malelead INTEGER NOT NULL DEFAULT 0,
+    fit_harem INTEGER NOT NULL DEFAULT 0,
+    fit_score INTEGER NOT NULL DEFAULT 0,
+    has_worldbook INTEGER NOT NULL DEFAULT 0,
+    has_greeting INTEGER NOT NULL DEFAULT 0,
+    has_frontend INTEGER NOT NULL DEFAULT 0,
+    has_art INTEGER NOT NULL DEFAULT 0,
+    substance INTEGER NOT NULL DEFAULT 0,
+    floors_seen INTEGER NOT NULL DEFAULT 0,
+    floors_total INTEGER NOT NULL DEFAULT 0,
+    evidence TEXT NOT NULL DEFAULT '',
+    report_path TEXT NOT NULL DEFAULT '',
+    updated_ms INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_d1_reviews_lane ON reviews(lane, verdict, rank_score DESC);
+
+CREATE TABLE IF NOT EXISTS shortlist (
+    lane TEXT NOT NULL,
+    rank INTEGER NOT NULL DEFAULT 0,
+    thread_id TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    verdict TEXT NOT NULL DEFAULT '',
+    score REAL NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    updated_ms INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (lane, thread_id)
+);
 """
 
 D1QueryExecutor = Callable[[str, list[Any]], dict[str, Any]]
@@ -310,6 +392,36 @@ def export_sqlite_to_d1_sql(source_db: str, output_sql: str) -> dict[str, int]:
                 fh,
                 "banner_items",
                 ["banner_id", "thread_id", "title", "cover_image_url", "target_scope", "applicant_id", "status", "display_order", "created_at"],
+            )
+            counts["thread_pins"] = _dump_table(
+                fh,
+                "thread_pins",
+                ["thread_id", "message_id", "ts_ms", "author_name", "content", "fetched_ms"],
+            )
+            counts["cards"] = _dump_table(
+                fh,
+                "cards",
+                ["thread_id", "folder", "asset_rel_path", "card_name", "status", "png_path", "json_path", "json_bytes", "download_cmd", "passwords", "notes", "updated_ms"],
+            )
+            counts["card_versions"] = _dump_table(
+                fh,
+                "card_versions",
+                ["thread_id", "version_key", "label", "filename", "url", "sha256", "size", "is_latest", "state", "saved_path", "fetched_ms"],
+            )
+            counts["reviews"] = _dump_table(
+                fh,
+                "reviews",
+                [
+                    "thread_id", "lane", "rank_score", "verdict", "reason", "obtain", "obtain_note",
+                    "fit_original", "fit_nsfw", "fit_malelead", "fit_harem", "fit_score",
+                    "has_worldbook", "has_greeting", "has_frontend", "has_art", "substance",
+                    "floors_seen", "floors_total", "evidence", "report_path", "updated_ms",
+                ],
+            )
+            counts["shortlist"] = _dump_table(
+                fh,
+                "shortlist",
+                ["lane", "rank", "thread_id", "title", "verdict", "score", "note", "updated_ms"],
             )
     finally:
         conn.close()
