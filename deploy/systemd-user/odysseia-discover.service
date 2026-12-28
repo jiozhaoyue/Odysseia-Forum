@@ -1,0 +1,9 @@
+[Unit]
+Description=Odysseia Channel & Archive Discovery (One-shot)
+After=network-online.target odysseia-ratelimit.service odysseia-writer.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Odysseia-Forum
+EnvironmentFile=%h/.config/odysseia/odysseia.env
+ExecStart=%h/Odysseia-Forum/.venv/bin/python -m ody_runtime --profile ${ODY_PROFILE} discover

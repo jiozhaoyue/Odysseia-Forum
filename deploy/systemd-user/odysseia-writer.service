@@ -1,0 +1,14 @@
+[Unit]
+Description=Odysseia SQLite Single-Writer Daemon
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Odysseia-Forum
+EnvironmentFile=%h/.config/odysseia/odysseia.env
+ExecStart=%h/Odysseia-Forum/.venv/bin/python -m ody_runtime --profile ${ODY_PROFILE} writer
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

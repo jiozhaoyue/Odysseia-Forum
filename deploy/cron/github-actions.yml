@@ -1,0 +1,27 @@
+# 形态 D 可选模板：GitHub Actions 定时增量同步
+# 风险提示：GitHub Actions 共享出口 IP 容易触发 Discord/Cloudflare 429 或 1015 风控，
+# 建议仅作备份入口，主采集优先跑在自管低频节点（deploy/systemd-user）。
+name: odysseia-incremental-sync
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --extra discord --extra tokenizer --extra d1
+      - env:
+          ODY_PROFILE: stealth
+          ODY_DATA_ROOT: ${{ runner.temp }}/odysseia-data
+          ODY_DISCORD_BOT_TOKEN: ${{ secrets.ODY_DISCORD_BOT_TOKEN }}
+          ODY_SOURCE__GUILD_ID: ${{ secrets.ODY_GUILD_ID }}
+          ODY_SOURCE__CHANNEL_IDS: ${{ secrets.ODY_CHANNEL_IDS_JSON }}
+          ODY_CF_ACCOUNT_ID: ${{ secrets.ODY_CF_ACCOUNT_ID }}
+          ODY_CF_D1_DATABASE_ID: ${{ secrets.ODY_CF_D1_DATABASE_ID }}
+          ODY_CF_API_TOKEN: ${{ secrets.ODY_CF_API_TOKEN }}
+        run: bash deploy/cron/odysseia-sync.sh

@@ -1,0 +1,67 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: "no"
+    environment:
+      POSTGRES_DB: odysseia
+      POSTGRES_USER: odysseia
+      POSTGRES_PASSWORD: ${ODY_PG_PASSWORD:?set ODY_PG_PASSWORD}
+    volumes:
+      - ody_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U odysseia -d odysseia"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  egress-proxy:
+    # Supply a pinned Discord REST proxy image (e.g. nirn-proxy / twilight-http-proxy) via env.
+    image: ${ODY_EGRESS_PROXY_IMAGE:?set ODY_EGRESS_PROXY_IMAGE}
+    restart: "no"
+    environment:
+      PORT: "8080"
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      egress-proxy:
+        condition: service_started
+    environment:
+      ODY_STORAGE__ADAPTER: postgres
+      ODY_STORAGE__DSN: postgresql://odysseia:${ODY_PG_PASSWORD}@postgres:5432/odysseia
+      ODY_QUEUE__ADAPTER: postgres_queue
+      ODY_SEARCH__ADAPTER: postgres_fts
+      ODY_RATELIMIT__ADAPTER: http_egress_proxy
+      ODY_RATELIMIT__EGRESS_PROXY_URL: http://egress-proxy:8080
+      ODY_WORKER__PROCS: "2"
+      ODY_DISCORD_BOT_TOKEN: ${ODY_DISCORD_BOT_TOKEN:?set ODY_DISCORD_BOT_TOKEN}
+    command: ["--profile", "balanced", "worker", "--kind", "crawl"]
+
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ODY_STORAGE__ADAPTER: postgres
+      ODY_STORAGE__DSN: postgresql://odysseia:${ODY_PG_PASSWORD}@postgres:5432/odysseia
+      ODY_SEARCH__ADAPTER: postgres_fts
+      ODY_API__HOST: 0.0.0.0
+      ODY_API__PORT: "8765"
+      ODY_API__WORKERS: "2"
+      ODY_AUTH__ADAPTER: api_token
+      ODY_API_TOKEN: ${ODY_API_TOKEN:?set ODY_API_TOKEN}
+    ports:
+      - "127.0.0.1:8765:8765"
+    command: ["--profile", "balanced", "serve"]
+
+volumes:
+  ody_pg_data:
