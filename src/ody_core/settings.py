@@ -1,0 +1,266 @@
+"""Layered TOML profile + file + ODY_* environment configuration with fail-closed validation."""
+
+from __future__ import annotations
+
+import json
+import os
+import tomllib
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from ody_core.models import ChannelMappingRule
+
+
+class StorageSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adapter: str = "sqlite"
+    writer_mode: Literal["inline", "daemon"] = "inline"
+    writer_url: str = "http://127.0.0.1:18772"
+    dsn: str = ""
+    db_path: str = ""
+    busy_timeout_ms: int = Field(default=10000, ge=100)
+    journal_mode: Literal["WAL", "DELETE"] = "WAL"
+    synchronous: Literal["NORMAL", "FULL"] = "NORMAL"
+
+
+class SearchSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adapter: str = "sqlite_fts5"
+
+
+class TokenizerSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adapter: str = "cjk_bigram"
+
+
+class QueueSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adapter: str = "sqlite_queue"
+    lease_seconds: int = Field(default=90, ge=5)
+    max_attempts: int = Field(default=5, ge=1)
+
+
+class RateLimitSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adapter: str = "inprocess"
+    coordinator_url: str = "http://127.0.0.1:18771"
+    global_rps: float = Field(default=3.0, gt=0)
+    bucket_rps: float = Field(default=1.5, gt=0)
+    max_inflight: int = Field(default=2, ge=1)
+    max_429_retries: int = Field(default=5, ge=0)
+    cb_threshold: int = Field(default=5, ge=1)
+    cb_cooldown_s: float = Field(default=180.0, gt=0)
+    base_backoff_s: float = Field(default=1.0, gt=0)
+    max_backoff_s: float = Field(default=90.0, gt=0)
+    jitter_ratio: float = Field(default=0.2, ge=0, le=1.0)
+
+
+class SourceSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adapter: str = "discord_rest"
+    guild_id: str = ""
+    channel_ids: list[str] = Field(default_factory=list)
+    discord_api_base: str = "https://discord.com/api/v10"
+    proxy_url: str = ""
+    request_timeout_s: float = Field(default=15.0, gt=0)
+    bot_token_env: str = "ODY_DISCORD_BOT_TOKEN"
+    snapshot_db_path: str = ""
+
+
+class WorkerSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    procs: int = Field(default=1, ge=1)
+    cover_procs: int = Field(default=1, ge=1)
+    poll_sleep_s: float = Field(default=1.0, gt=0)
+
+
+class IngestSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    second_msg_only_if_rebuild: bool = True
+    author_cache_ttl_h: int = Field(default=72, ge=1)
+    author_negative_ttl_h: int = Field(default=24, ge=1)
+    fetch_thread_members: bool = False
+    active_poll_interval_m: int = Field(default=10, ge=1)
+    archive_page_size: int = Field(default=100, ge=1, le=100)
+    archive_page_delay_s: float = Field(default=1.2, ge=0)
+    reconcile_stale_after_d: int = Field(default=14, ge=1)
+    soft_delete_min_404: int = Field(default=3, ge=1)
+    soft_delete_recheck_hours: int = Field(default=12, ge=1)
+
+
+class MediaSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adapter: str = "local_disk"
+    cover_cache_enabled: bool = True
+    cover_max_width: int = Field(default=640, ge=64)
+    cover_webp_q: int = Field(default=78, ge=10, le=100)
+    refresh_queue_rps: float = Field(default=0.5, gt=0)
+    refresh_cooldown_s: int = Field(default=180, ge=1)
+
+
+class AuthSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    adapter: str = "api_token"
+    token_header: str = "Authorization"
+    api_token_env: str = "ODY_API_TOKEN"
+    allow_anonymous_loopback: bool = False
+
+
+class APISettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    host: str = "127.0.0.1"
+    port: int = Field(default=8765, ge=1, le=65535)
+    workers: int = Field(default=1, ge=1)
+    enable_docs: bool = True
+    cors_origins: list[str] = Field(default_factory=list)
+    static_dir: str = ""
+
+
+class SyncSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    d1_daily_write_budget: int = Field(default=70000, ge=1)
+    d1_batch_rows: int = Field(default=500, ge=1)
+
+
+class AppSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    profile: str = "balanced"
+    data_root: str = ""
+    storage: StorageSettings = Field(default_factory=StorageSettings)
+    search: SearchSettings = Field(default_factory=SearchSettings)
+    tokenizer: TokenizerSettings = Field(default_factory=TokenizerSettings)
+    queue: QueueSettings = Field(default_factory=QueueSettings)
+    ratelimit: RateLimitSettings = Field(default_factory=RateLimitSettings)
+    source: SourceSettings = Field(default_factory=SourceSettings)
+    worker: WorkerSettings = Field(default_factory=WorkerSettings)
+    ingest: IngestSettings = Field(default_factory=IngestSettings)
+    media: MediaSettings = Field(default_factory=MediaSettings)
+    auth: AuthSettings = Field(default_factory=AuthSettings)
+    api: APISettings = Field(default_factory=APISettings)
+    sync: SyncSettings = Field(default_factory=SyncSettings)
+    channel_mappings: dict[str, list[ChannelMappingRule]] = Field(default_factory=dict)
+
+    def validate_runtime_safety(self) -> list[str]:
+        """Fail-closed safety checks for multi-process rate limiting, SQLite writes, and auth."""
+        errors: list[str] = []
+        if self.worker.procs > 1 and self.ratelimit.adapter == "inprocess":
+            errors.append(
+                "worker.procs > 1 requires a shared ratelimit.adapter "
+                "(e.g. 'local_coordinator', 'http_egress_proxy', or 'redis'), not 'inprocess'."
+            )
+        if (
+            self.storage.adapter == "sqlite"
+            and self.worker.procs > 1
+            and self.storage.writer_mode != "daemon"
+        ):
+            errors.append(
+                "storage.adapter='sqlite' with worker.procs > 1 requires storage.writer_mode='daemon' "
+                "to prevent SQLITE_BUSY write contention."
+            )
+        if self.auth.adapter == "none" and self.api.host not in ("127.0.0.1", "localhost", "::1"):
+            errors.append(
+                "auth.adapter='none' is only allowed on loopback hosts (127.0.0.1 / localhost / ::1)."
+            )
+        return errors
+
+
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    out = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = _deep_merge(out[key], value)
+        else:
+            out[key] = value
+    return out
+
+
+def _coerce_env_value(raw: str) -> Any:
+    stripped = raw.strip()
+    if stripped.lower() in ("true", "false"):
+        return stripped.lower() == "true"
+    if (stripped.startswith("[") and stripped.endswith("]")) or (
+        stripped.startswith("{") and stripped.endswith("}")
+    ):
+        try:
+            return json.loads(stripped)
+        except json.JSONDecodeError:
+            return raw
+    try:
+        return int(stripped)
+    except ValueError:
+        pass
+    try:
+        return float(stripped)
+    except ValueError:
+        return raw
+
+
+def _apply_env_overrides(data: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
+    """Map `ODY_<SECTION>__<KEY>=value` and `ODY_DATA_ROOT` into nested settings dict."""
+    out = dict(data)
+    if env.get("ODY_DATA_ROOT"):
+        out["data_root"] = env["ODY_DATA_ROOT"]
+    if env.get("ODY_DB_PATH"):
+        out.setdefault("storage", {})
+        out["storage"] = dict(out["storage"])
+        out["storage"]["db_path"] = env["ODY_DB_PATH"]
+    for key, raw in env.items():
+        if not key.startswith("ODY_") or "__" not in key:
+            continue
+        path = key[4:].lower().split("__")
+        if len(path) != 2:
+            continue
+        section, field = path
+        out.setdefault(section, {})
+        if not isinstance(out[section], dict):
+            out[section] = {}
+        out[section] = dict(out[section])
+        out[section][field] = _coerce_env_value(raw)
+    return out
+
+
+def load_settings(
+    *,
+    profile: str = "balanced",
+    config_file: str | Path | None = None,
+    profiles_dir: str | Path | None = None,
+    env: dict[str, str] | None = None,
+) -> AppSettings:
+    """Load profile TOML -> optional user TOML -> ODY_* env overrides -> pydantic validation."""
+    env_map = dict(os.environ) if env is None else dict(env)
+    chosen_profile = env_map.get("ODY_PROFILE") or profile
+    if profiles_dir is None:
+        base_dir = Path(__file__).resolve().parents[2] / "config" / "profiles"
+    else:
+        base_dir = Path(profiles_dir)
+
+    profile_path = base_dir / f"{chosen_profile}.toml"
+    if not profile_path.is_file():
+        raise FileNotFoundError(f"Profile config not found: {profile_path}")
+
+    merged = tomllib.loads(profile_path.read_text(encoding="utf-8"))
+
+    file_cand = config_file or env_map.get("ODY_CONFIG_FILE")
+    if file_cand:
+        cfg_path = Path(file_cand).expanduser()
+        if not cfg_path.is_file():
+            raise FileNotFoundError(f"Override config file not found: {cfg_path}")
+        merged = _deep_merge(merged, tomllib.loads(cfg_path.read_text(encoding="utf-8")))
+
+    merged = _apply_env_overrides(merged, env_map)
+    return AppSettings.model_validate(merged)

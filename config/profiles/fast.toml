@@ -1,0 +1,80 @@
+profile = "fast"
+
+[storage]
+adapter = "sqlite"
+writer_mode = "daemon"
+busy_timeout_ms = 10000
+journal_mode = "WAL"
+synchronous = "NORMAL"
+
+[search]
+adapter = "sqlite_fts5"
+
+[tokenizer]
+adapter = "cjk_bigram"
+
+[queue]
+adapter = "sqlite_queue"
+lease_seconds = 60
+max_attempts = 4
+
+[ratelimit]
+adapter = "local_coordinator"
+coordinator_url = "http://127.0.0.1:18771"
+global_rps = 8.0
+bucket_rps = 3.0
+max_inflight = 4
+max_429_retries = 4
+cb_threshold = 8
+cb_cooldown_s = 90.0
+base_backoff_s = 0.5
+max_backoff_s = 60.0
+jitter_ratio = 0.15
+
+[source]
+adapter = "discord_rest"
+guild_id = ""
+channel_ids = []
+discord_api_base = "https://discord.com/api/v10"
+proxy_url = ""
+request_timeout_s = 15.0
+
+[worker]
+procs = 2
+cover_procs = 2
+poll_sleep_s = 0.5
+
+[ingest]
+second_msg_only_if_rebuild = true
+author_cache_ttl_h = 24
+author_negative_ttl_h = 24
+fetch_thread_members = false
+active_poll_interval_m = 3
+archive_page_size = 100
+archive_page_delay_s = 0.5
+reconcile_stale_after_d = 7
+soft_delete_min_404 = 5
+soft_delete_recheck_hours = 6
+
+[media]
+adapter = "local_disk"
+cover_cache_enabled = true
+cover_max_width = 800
+cover_webp_q = 82
+refresh_queue_rps = 1.0
+refresh_cooldown_s = 120
+
+[auth]
+adapter = "api_token"
+token_header = "Authorization"
+allow_anonymous_loopback = false
+
+[api]
+host = "127.0.0.1"
+port = 8765
+workers = 2
+enable_docs = false
+
+[sync]
+d1_daily_write_budget = 85000
+d1_batch_rows = 1000

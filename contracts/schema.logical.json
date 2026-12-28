@@ -1,0 +1,128 @@
+{
+  "schema_version": 2,
+  "entities": {
+    "channels": {
+      "primary_key": ["channel_id"],
+      "columns": [
+        "channel_id",
+        "guild_id",
+        "name",
+        "kind",
+        "available_tags_json",
+        "active_cursor",
+        "archive_before_ts",
+        "last_discovered_at",
+        "last_reconciled_at"
+      ]
+    },
+    "authors": {
+      "primary_key": ["author_id"],
+      "columns": [
+        "author_id",
+        "name",
+        "global_name",
+        "display_name",
+        "avatar_url",
+        "is_negative_cached",
+        "fetched_at",
+        "expires_at"
+      ]
+    },
+    "tags": {
+      "primary_key": ["tag_id"],
+      "columns": ["tag_id", "channel_id", "name"]
+    },
+    "threads": {
+      "primary_key": ["thread_id"],
+      "columns": [
+        "thread_id",
+        "guild_id",
+        "channel_id",
+        "author_id",
+        "title",
+        "first_message_content",
+        "first_message_excerpt",
+        "created_at",
+        "last_active_at",
+        "archived_at",
+        "is_archived",
+        "reaction_count",
+        "reply_count",
+        "latest_update_at",
+        "latest_update_link",
+        "display_count",
+        "collection_count",
+        "thumbnail_urls_json",
+        "cover_key",
+        "cover_status",
+        "source_url_expires_at",
+        "has_card",
+        "card_meta_json",
+        "is_rebuild",
+        "rebuild_status",
+        "title_tokens",
+        "excerpt_tokens",
+        "primary_source",
+        "field_provenance_json",
+        "content_hash",
+        "change_seq",
+        "updated_at",
+        "is_deleted",
+        "missing_since",
+        "missing_count",
+        "next_recheck_at"
+      ]
+    },
+    "thread_tags": {
+      "primary_key": ["thread_id", "tag_id"],
+      "columns": ["thread_id", "tag_id", "tag_name"]
+    },
+    "attachments_meta": {
+      "primary_key": ["attachment_id"],
+      "columns": [
+        "attachment_id",
+        "thread_id",
+        "filename",
+        "content_type",
+        "size_bytes",
+        "source_url",
+        "local_rel_path",
+        "r2_key",
+        "sha256"
+      ]
+    },
+    "jobs": {
+      "primary_key": ["job_id"],
+      "unique": [["dedupe_key"]],
+      "columns": [
+        "job_id",
+        "dedupe_key",
+        "kind",
+        "payload_json",
+        "priority",
+        "status",
+        "attempts",
+        "run_after",
+        "lease_owner",
+        "lease_until",
+        "last_error",
+        "created_at",
+        "updated_at"
+      ]
+    },
+    "sync_state": {
+      "primary_key": ["target_name"],
+      "columns": [
+        "target_name",
+        "last_change_seq",
+        "last_synced_at",
+        "rows_written_today",
+        "quota_day_utc"
+      ]
+    }
+  },
+  "search_projections": {
+    "fts5_unicode61": ["title_tokens", "excerpt_tokens"],
+    "postgres_fts": ["title_tokens", "excerpt_tokens"]
+  }
+}

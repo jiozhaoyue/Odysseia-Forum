@@ -1,0 +1,803 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Odysseia Indexer Read-Only API",
+    "version": "2.0.0",
+    "description": "Shared contract implemented identically by FastAPI and Cloudflare Worker."
+  },
+  "paths": {
+    "/v1/health": {
+      "get": {
+        "summary": "Health check",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/auth/me": {
+      "get": {
+        "summary": "Current authenticated principal",
+        "responses": {
+          "200": {
+            "description": "Principal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Principal"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          }
+        }
+      }
+    },
+    "/v1/meta/channels": {
+      "get": {
+        "summary": "Indexed channels and available tags",
+        "responses": {
+          "200": {
+            "description": "Channel list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ChannelRecord"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/meta/tags": {
+      "get": {
+        "summary": "Tag counts",
+        "parameters": [
+          {
+            "name": "channel_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tag list"
+          }
+        }
+      }
+    },
+    "/v1/search": {
+      "post": {
+        "summary": "Multi-dimensional search",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Search result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResult"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/threads/{thread_id}": {
+      "get": {
+        "summary": "Thread metadata detail",
+        "parameters": [
+          {
+            "name": "thread_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Thread detail"
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    },
+    "/v1/media/refresh": {
+      "post": {
+        "summary": "Singleflight cooldown-protected media URL refresh queue",
+        "responses": {
+          "200": {
+            "description": "Refresh outcomes"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AuthorRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "author_id": {
+            "title": "Author Id",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "global_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Global Name"
+          },
+          "display_name": {
+            "default": "",
+            "title": "Display Name",
+            "type": "string"
+          },
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Avatar Url"
+          },
+          "is_negative_cached": {
+            "default": false,
+            "title": "Is Negative Cached",
+            "type": "boolean"
+          },
+          "fetched_at": {
+            "title": "Fetched At",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expires At"
+          }
+        },
+        "required": [
+          "author_id"
+        ],
+        "title": "AuthorRecord",
+        "type": "object"
+      },
+      "TagRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "tag_id": {
+            "title": "Tag Id",
+            "type": "string"
+          },
+          "channel_id": {
+            "default": "",
+            "title": "Channel Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag_id",
+          "name"
+        ],
+        "title": "TagRecord",
+        "type": "object"
+      },
+      "ChannelRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "channel_id": {
+            "title": "Channel Id",
+            "type": "string"
+          },
+          "guild_id": {
+            "default": "",
+            "title": "Guild Id",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "kind": {
+            "default": "forum",
+            "title": "Kind",
+            "type": "string"
+          },
+          "available_tags": {
+            "items": {
+              "$ref": "#/components/schemas/TagRecord"
+            },
+            "title": "Available Tags",
+            "type": "array"
+          },
+          "active_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Active Cursor"
+          },
+          "archive_before_ts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Archive Before Ts"
+          },
+          "last_discovered_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Discovered At"
+          },
+          "last_reconciled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Reconciled At"
+          }
+        },
+        "required": [
+          "channel_id"
+        ],
+        "title": "ChannelRecord",
+        "type": "object"
+      },
+      "SearchQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "guild_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Guild Id"
+          },
+          "channel_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Channel Ids",
+            "type": "array"
+          },
+          "include_tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Include Tags",
+            "type": "array"
+          },
+          "exclude_tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude Tags",
+            "type": "array"
+          },
+          "tag_logic": {
+            "default": "and",
+            "enum": [
+              "and",
+              "or"
+            ],
+            "title": "Tag Logic",
+            "type": "string"
+          },
+          "keywords": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Keywords"
+          },
+          "exclude_keywords": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Exclude Keywords"
+          },
+          "include_authors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Include Authors",
+            "type": "array"
+          },
+          "exclude_authors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude Authors",
+            "type": "array"
+          },
+          "author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Author Name"
+          },
+          "created_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Created After"
+          },
+          "created_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Created Before"
+          },
+          "active_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Active After"
+          },
+          "active_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Active Before"
+          },
+          "reaction_count_range": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reaction Count Range"
+          },
+          "reply_count_range": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reply Count Range"
+          },
+          "has_card": {
+            "default": false,
+            "title": "Has Card",
+            "type": "boolean"
+          },
+          "include_deleted": {
+            "default": false,
+            "title": "Include Deleted",
+            "type": "boolean"
+          },
+          "sort_method": {
+            "default": "comprehensive",
+            "enum": [
+              "comprehensive",
+              "created_at",
+              "last_active",
+              "reaction_count",
+              "reply_count",
+              "updated_at"
+            ],
+            "title": "Sort Method",
+            "type": "string"
+          },
+          "sort_order": {
+            "default": "desc",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Sort Order",
+            "type": "string"
+          },
+          "limit": {
+            "default": 24,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "exclude_thread_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exclude Thread Ids",
+            "type": "array"
+          }
+        },
+        "title": "SearchQuery",
+        "type": "object"
+      },
+      "ThreadSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "guild_id": {
+            "default": "",
+            "title": "Guild Id",
+            "type": "string"
+          },
+          "channel_id": {
+            "default": "",
+            "title": "Channel Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "author": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthorRecord"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Created At"
+          },
+          "last_active_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Last Active At"
+          },
+          "reaction_count": {
+            "default": 0,
+            "title": "Reaction Count",
+            "type": "integer"
+          },
+          "reply_count": {
+            "default": 0,
+            "title": "Reply Count",
+            "type": "integer"
+          },
+          "display_count": {
+            "default": 0,
+            "title": "Display Count",
+            "type": "integer"
+          },
+          "first_message_excerpt": {
+            "default": "",
+            "title": "First Message Excerpt",
+            "type": "string"
+          },
+          "thumbnail_urls": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Thumbnail Urls",
+            "type": "array"
+          },
+          "cover_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cover Key"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "virtual_tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Virtual Tags",
+            "type": "array"
+          },
+          "has_card": {
+            "default": false,
+            "title": "Has Card",
+            "type": "boolean"
+          },
+          "is_rebuild": {
+            "default": false,
+            "title": "Is Rebuild",
+            "type": "boolean"
+          },
+          "rebuild_status": {
+            "default": "normal",
+            "title": "Rebuild Status",
+            "type": "string"
+          },
+          "is_deleted": {
+            "default": false,
+            "title": "Is Deleted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "thread_id",
+          "title"
+        ],
+        "title": "ThreadSummary",
+        "type": "object"
+      },
+      "SearchResult": {
+        "additionalProperties": false,
+        "properties": {
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/ThreadSummary"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "available_tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Available Tags",
+            "type": "array"
+          },
+          "virtual_tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Virtual Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "SearchResult",
+        "type": "object"
+      },
+      "MediaRefreshResult": {
+        "additionalProperties": false,
+        "properties": {
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "thumbnail_urls": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Thumbnail Urls",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "cached",
+              "cooldown",
+              "rate_limited",
+              "not_found",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "thread_id",
+          "status"
+        ],
+        "title": "MediaRefreshResult",
+        "type": "object"
+      },
+      "Principal": {
+        "additionalProperties": false,
+        "properties": {
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "display_name": {
+            "default": "",
+            "title": "Display Name",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "subject",
+          "provider"
+        ],
+        "title": "Principal",
+        "type": "object"
+      }
+    }
+  }
+}
