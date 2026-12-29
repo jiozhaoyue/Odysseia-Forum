@@ -85,6 +85,7 @@ class DiscordReadOnlyRestClient:
         *,
         bot_token: str,
         rate_limiter: RateLimitAdapter,
+        auth_prefix: str = "Bot",
         api_base: str = "https://discord.com/api/v10",
         transport: HttpTransport | None = None,
         proxy_url: str = "",
@@ -95,6 +96,7 @@ class DiscordReadOnlyRestClient:
         jitter_ratio: float = 0.2,
     ) -> None:
         self.bot_token = bot_token
+        self.auth_prefix = auth_prefix.strip()
         self.rate_limiter = rate_limiter
         self.api_base = api_base.rstrip("/")
         self._transport = transport or make_httpx_transport(proxy_url=proxy_url, timeout_s=timeout_s)
@@ -105,7 +107,7 @@ class DiscordReadOnlyRestClient:
 
     def _headers(self) -> dict[str, str]:
         return {
-            "Authorization": f"Bot {self.bot_token}",
+            "Authorization": f"{self.auth_prefix} {self.bot_token}" if self.auth_prefix else self.bot_token,
             "User-Agent": "OdysseiaIndexer/2.0 (readonly-metadata)",
         }
 

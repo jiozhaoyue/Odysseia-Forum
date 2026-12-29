@@ -19,7 +19,10 @@ CF_ACCESS_AUD = "5532eb3a11588fa39b6ed3d369f274edd1fc284893df366e342b5157b0afc4b
 ALLOWED_EMAILS = "jiozhaoyue@proton.me"
 FRONTEND_ORIGIN = ""
 DISCORD_ROLE_CACHE_TTL_S = "21600"
-DISCORD_FORUM_CHANNEL_IDS = "" # Comma-separated forum channel IDs for 24h Cron index refresh
+DISCORD_FORUM_CHANNEL_IDS = "" # Comma-separated forum channel IDs for low-frequency index refresh
+DISCORD_AUTH_PREFIX = "" # Leave empty for raw Authorization token, or set "Bot" for Bot token
+CRON_CHANNELS_PER_RUN = "2"
+CRON_THREADS_PER_CHANNEL = "25"
 
 [[d1_databases]]
 binding = "DB"
@@ -36,4 +39,4 @@ bucket_name = "odysseia-covers"
 # id = "REPLACE_WITH_KV_NAMESPACE_ID"
 
 [triggers]
-crons = ["*/15 * * * *"]
+crons = ["0 */2 * * *"]

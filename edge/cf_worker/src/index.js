@@ -1313,18 +1313,38 @@ async function handleArchiveRoutes(url, request, env) {
 }
 
 async function runScheduledIndexSync(env) {
-  const token = String(env.DISCORD_BOT_TOKEN || "").trim();
+  const token = String(env.DISCORD_TOKEN || env.DISCORD_BOT_TOKEN || "").trim();
   const rawChannels = String(env.DISCORD_FORUM_CHANNEL_IDS || "").trim();
   if (!token || !rawChannels) {
-    return { skipped: true, reason: "DISCORD_BOT_TOKEN or DISCORD_FORUM_CHANNEL_IDS not configured" };
+    return { skipped: true, reason: "DISCORD_TOKEN or DISCORD_FORUM_CHANNEL_IDS not configured" };
   }
   const channelIds = rawChannels.split(",").map((s) => s.trim()).filter(Boolean);
-  const headers = { Authorization: `Bot `, "User-Agent": "OdysseiaIndexer/2.0" };
+  const authPrefix = String(env.DISCORD_AUTH_PREFIX ?? "").trim();
+  const authHeader = authPrefix ? ` ` : token;
+  const maxChannels = Math.min(10, Math.max(1, Number(env.CRON_CHANNELS_PER_RUN || 2)));
+  const maxThreads = Math.min(50, Math.max(1, Number(env.CRON_THREADS_PER_CHANNEL || 25)));
+
+  // Rotate channels across 2-hour windows so each run only issues a tiny number of read requests
+  const slot = Math.floor(Date.now() / (2 * 3600 * 1000));
+  const selected = [];
+  for (let i = 0; i < Math.min(maxChannels, channelIds.length); i++) {
+    selected.push(channelIds[(slot * maxChannels + i) % channelIds.length]);
+  }
+
+  const headers = { Authorization: authHeader, "User-Agent": "OdysseiaIndexer/2.0" };
   const nowIso = new Date().toISOString();
   let synced = 0;
+  let rateLimited = false;
 
-  for (const cid of channelIds) {
-    const resp = await fetch(`https://discord.com/api/v10/channels//threads/archived/public?limit=50`, { headers });
+  for (const cid of selected) {
+    const resp = await fetch(
+      `https://discord.com/api/v10/channels//threads/archived/public?limit=`,
+      { headers },
+    );
+    if (resp.status === 429) {
+      rateLimited = true;
+      break;
+    }
     if (!resp.ok) continue;
     const data = await resp.json();
     const threads = Array.isArray(data?.threads) ? data.threads : [];
@@ -1344,7 +1364,7 @@ async function runScheduledIndexSync(env) {
           is_archived = excluded.is_archived,
           reply_count = MAX(threads.reply_count, excluded.reply_count),
           title_tokens = excluded.title_tokens,
-          updated_at = excluded.updated_at`
+          updated_at = excluded.updated_at`,
       ).bind(
         tid,
         String(th.guild_id || ""),
@@ -1361,9 +1381,8 @@ async function runScheduledIndexSync(env) {
       synced += 1;
     }
   }
-  return { skipped: false, synced, channels: channelIds.length };
+  return { skipped: false, synced, channels_checked: selected, rate_limited: rateLimited };
 }
-
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
@@ -1442,6 +1461,11 @@ export default {
             "SELECT tt.tag_name AS name, COUNT(*) AS thread_count FROM thread_tags tt JOIN threads t ON t.thread_id = tt.thread_id WHERE t.is_deleted = 0 GROUP BY tt.tag_name ORDER BY thread_count DESC LIMIT ?"
           ).bind(limit).all();
       return jsonResponse({ tags: res.results || [] }, 200, request, env);
+    }
+
+    if (url.pathname === "/v1/sync/trigger" && request.method === "POST") {
+      const result = await runScheduledIndexSync(env);
+      return jsonResponse(result, 200, request, env);
     }
 
     if (url.pathname === "/v1/search" && request.method === "POST") {
