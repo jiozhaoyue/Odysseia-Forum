@@ -272,6 +272,26 @@ CREATE TABLE IF NOT EXISTS shortlist (
     updated_ms INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (lane, thread_id)
 );
+
+CREATE TABLE IF NOT EXISTS sync_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 1,
+    auth_prefix TEXT NOT NULL DEFAULT '',
+    guild_ids_json TEXT NOT NULL DEFAULT '[]',
+    channel_ids_json TEXT NOT NULL DEFAULT '[]',
+    min_interval_minutes INTEGER NOT NULL DEFAULT 180,
+    max_interval_minutes INTEGER NOT NULL DEFAULT 420,
+    channels_per_run INTEGER NOT NULL DEFAULT 2,
+    threads_per_channel INTEGER NOT NULL DEFAULT 25,
+    include_active_threads INTEGER NOT NULL DEFAULT 1,
+    backfill_archived INTEGER NOT NULL DEFAULT 1,
+    sync_images INTEGER NOT NULL DEFAULT 0,
+    next_run_after_ms INTEGER NOT NULL DEFAULT 0,
+    last_run_at TEXT,
+    last_result_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+INSERT OR IGNORE INTO sync_config (id) VALUES (1);
 """
 
 D1QueryExecutor = Callable[[str, list[Any]], dict[str, Any]]

@@ -1312,76 +1312,177 @@ async function handleArchiveRoutes(url, request, env) {
   return null;
 }
 
-async function runScheduledIndexSync(env) {
+async function loadSyncConfig(env) {
+  await env.DB.prepare("INSERT OR IGNORE INTO sync_config (id) VALUES (1)").run().catch(() => {});
+  const row = await env.DB.prepare("SELECT * FROM sync_config WHERE id = 1").first().catch(() => null);
+  const envChannels = String(env.DISCORD_FORUM_CHANNEL_IDS || "")
+    .split(",").map((s) => s.trim()).filter(Boolean);
+  const cfgChannels = safeJsonParse(row?.channel_ids_json, []);
+  const cfgGuilds = safeJsonParse(row?.guild_ids_json, []);
+  const authPrefix = row && row.auth_prefix !== null && row.auth_prefix !== undefined
+    ? String(row.auth_prefix).trim()
+    : String(env.DISCORD_AUTH_PREFIX ?? "").trim();
+  return {
+    enabled: row ? Boolean(row.enabled) : true,
+    auth_prefix: authPrefix,
+    guild_ids: Array.isArray(cfgGuilds) ? cfgGuilds.map(String).filter(Boolean) : [],
+    channel_ids: Array.isArray(cfgChannels) && cfgChannels.length ? cfgChannels.map(String).filter(Boolean) : envChannels,
+    min_interval_minutes: Math.max(15, Number(row?.min_interval_minutes || 180)),
+    max_interval_minutes: Math.max(30, Number(row?.max_interval_minutes || 420)),
+    channels_per_run: Math.min(10, Math.max(1, Number(row?.channels_per_run || env.CRON_CHANNELS_PER_RUN || 2))),
+    threads_per_channel: Math.min(50, Math.max(1, Number(row?.threads_per_channel || env.CRON_THREADS_PER_CHANNEL || 25))),
+    include_active_threads: row ? Boolean(row.include_active_threads) : true,
+    backfill_archived: row ? Boolean(row.backfill_archived) : true,
+    sync_images: row ? Boolean(row.sync_images) : false,
+    next_run_after_ms: Number(row?.next_run_after_ms || 0),
+    last_run_at: row?.last_run_at || null,
+    last_result: safeJsonParse(row?.last_result_json, {}),
+    token_configured: Boolean(String(env.DISCORD_TOKEN || env.DISCORD_BOT_TOKEN || "").trim()),
+  };
+}
+
+async function upsertThreadFromDiscord(env, th, fallbackChannelId, nowIso) {
+  const tid = String(th?.id || "");
+  if (!tid) return false;
+  const title = String(th.name || "");
+  const titleTokens = tokenizeQuery(title).join(" ");
+  await env.DB.prepare(
+    `INSERT INTO threads (
+      thread_id, guild_id, channel_id, author_id, title, created_at, last_active_at,
+      is_archived, reply_count, title_tokens, primary_source, updated_at, is_deleted
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cf_cron', ?, 0)
+    ON CONFLICT(thread_id) DO UPDATE SET
+      title = excluded.title,
+      last_active_at = COALESCE(excluded.last_active_at, threads.last_active_at),
+      is_archived = excluded.is_archived,
+      reply_count = MAX(threads.reply_count, excluded.reply_count),
+      title_tokens = excluded.title_tokens,
+      updated_at = excluded.updated_at`,
+  ).bind(
+    tid,
+    String(th.guild_id || ""),
+    String(th.parent_id || fallbackChannelId || ""),
+    String(th.owner_id || ""),
+    title,
+    th.thread_metadata?.create_timestamp || null,
+    th.thread_metadata?.archive_timestamp || nowIso,
+    th.thread_metadata?.archived ? 1 : 0,
+    Number(th.message_count || 0),
+    titleTokens,
+    nowIso,
+  ).run();
+  return true;
+}
+
+async function runScheduledIndexSync(env, { force = false } = {}) {
+  const cfg = await loadSyncConfig(env);
+  if (!cfg.enabled && !force) {
+    return { skipped: true, reason: "sync_config.enabled is false" };
+  }
+  const nowMs = Date.now();
+  if (!force && cfg.next_run_after_ms > nowMs) {
+    return {
+      skipped: true,
+      reason: "jitter_wait",
+      next_run_after_iso: new Date(cfg.next_run_after_ms).toISOString(),
+    };
+  }
+
   const token = String(env.DISCORD_TOKEN || env.DISCORD_BOT_TOKEN || "").trim();
-  const rawChannels = String(env.DISCORD_FORUM_CHANNEL_IDS || "").trim();
-  if (!token || !rawChannels) {
-    return { skipped: true, reason: "DISCORD_TOKEN or DISCORD_FORUM_CHANNEL_IDS not configured" };
-  }
-  const channelIds = rawChannels.split(",").map((s) => s.trim()).filter(Boolean);
-  const authPrefix = String(env.DISCORD_AUTH_PREFIX ?? "").trim();
-  const authHeader = authPrefix ? ` ` : token;
-  const maxChannels = Math.min(10, Math.max(1, Number(env.CRON_CHANNELS_PER_RUN || 2)));
-  const maxThreads = Math.min(50, Math.max(1, Number(env.CRON_THREADS_PER_CHANNEL || 25)));
-
-  // Rotate channels across 2-hour windows so each run only issues a tiny number of read requests
-  const slot = Math.floor(Date.now() / (2 * 3600 * 1000));
-  const selected = [];
-  for (let i = 0; i < Math.min(maxChannels, channelIds.length); i++) {
-    selected.push(channelIds[(slot * maxChannels + i) % channelIds.length]);
+  if (!token) {
+    return { skipped: true, reason: "DISCORD_TOKEN secret not configured" };
   }
 
+  // Auto-discover channels & guilds from D1 if not explicitly overridden in sync_config
+  const dbChannelsRes = await env.DB.prepare("SELECT channel_id, guild_id, archive_before_ts, last_reconciled_at FROM channels ORDER BY COALESCE(last_discovered_at, '') ASC, channel_id ASC").all();
+  const dbChannels = dbChannelsRes.results || [];
+  const channelMap = new Map(dbChannels.map((r) => [String(r.channel_id), r]));
+
+  const channelIds = cfg.channel_ids.length
+    ? cfg.channel_ids
+    : dbChannels.map((r) => String(r.channel_id)).filter(Boolean);
+  const guildIds = cfg.guild_ids.length
+    ? cfg.guild_ids
+    : [...new Set(dbChannels.map((r) => String(r.guild_id || "")).filter(Boolean))];
+
+  const authHeader = cfg.auth_prefix ? ` ` : token;
   const headers = { Authorization: authHeader, "User-Agent": "OdysseiaIndexer/2.0" };
-  const nowIso = new Date().toISOString();
-  let synced = 0;
-  let rateLimited = false;
+  const nowIso = new Date(nowMs).toISOString();
 
-  for (const cid of selected) {
-    const resp = await fetch(
-      `https://discord.com/api/v10/channels//threads/archived/public?limit=`,
-      { headers },
-    );
-    if (resp.status === 429) {
-      rateLimited = true;
-      break;
-    }
-    if (!resp.ok) continue;
-    const data = await resp.json();
-    const threads = Array.isArray(data?.threads) ? data.threads : [];
-    for (const th of threads) {
-      const tid = String(th.id || "");
-      if (!tid) continue;
-      const title = String(th.name || "");
-      const titleTokens = tokenizeQuery(title).join(" ");
-      await env.DB.prepare(
-        `INSERT INTO threads (
-          thread_id, guild_id, channel_id, author_id, title, created_at, last_active_at,
-          is_archived, reply_count, title_tokens, primary_source, updated_at, is_deleted
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cf_cron', ?, 0)
-        ON CONFLICT(thread_id) DO UPDATE SET
-          title = excluded.title,
-          last_active_at = COALESCE(excluded.last_active_at, threads.last_active_at),
-          is_archived = excluded.is_archived,
-          reply_count = MAX(threads.reply_count, excluded.reply_count),
-          title_tokens = excluded.title_tokens,
-          updated_at = excluded.updated_at`,
-      ).bind(
-        tid,
-        String(th.guild_id || ""),
-        String(th.parent_id || cid),
-        String(th.owner_id || ""),
-        title,
-        th.thread_metadata?.create_timestamp || null,
-        th.thread_metadata?.archive_timestamp || nowIso,
-        th.thread_metadata?.archived ? 1 : 0,
-        Number(th.message_count || 0),
-        titleTokens,
-        nowIso,
-      ).run();
-      synced += 1;
+  let activeSynced = 0;
+  let archivedSynced = 0;
+  let rateLimited = false;
+  const checkedChannels = [];
+  const channelFilterSet = new Set(channelIds);
+
+  // 1. Recent active threads (1 API call per guild covers all active posts across all forum channels)
+  if (cfg.include_active_threads && guildIds.length) {
+    for (const gid of guildIds) {
+      const resp = await fetch(`https://discord.com/api/v10/guilds//threads/active`, { headers });
+      if (resp.status === 429) { rateLimited = true; break; }
+      if (!resp.ok) continue;
+      const data = await resp.json();
+      const threads = Array.isArray(data?.threads) ? data.threads : [];
+      for (const th of threads) {
+        const pid = String(th.parent_id || "");
+        if (channelFilterSet.size && pid && !channelFilterSet.has(pid)) continue;
+        if (await upsertThreadFromDiscord(env, th, pid, nowIso)) activeSynced += 1;
+      }
     }
   }
-  return { skipped: false, synced, channels_checked: selected, rate_limited: rateLimited };
+
+  // 2. Rotating historical archived backfill (walks channels.archive_before_ts cursor)
+  if (cfg.backfill_archived && !rateLimited && channelIds.length) {
+    const selected = channelIds.slice(0, cfg.channels_per_run);
+    for (const cid of selected) {
+      checkedChannels.push(cid);
+      const meta = channelMap.get(cid);
+      const before = meta?.archive_before_ts ? `&before=` : "";
+      const resp = await fetch(
+        `https://discord.com/api/v10/channels//threads/archived/public?limit=`,
+        { headers },
+      );
+      if (resp.status === 429) { rateLimited = true; break; }
+      if (!resp.ok) continue;
+      const data = await resp.json();
+      const threads = Array.isArray(data?.threads) ? data.threads : [];
+      let oldestArchiveTs = meta?.archive_before_ts || null;
+      for (const th of threads) {
+        if (await upsertThreadFromDiscord(env, th, cid, nowIso)) archivedSynced += 1;
+        const ts = th.thread_metadata?.archive_timestamp || null;
+        if (ts && (!oldestArchiveTs || ts < oldestArchiveTs)) oldestArchiveTs = ts;
+      }
+      const hasMore = Boolean(data?.has_more);
+      await env.DB.prepare(
+        `UPDATE channels SET
+          archive_before_ts = ?,
+          last_discovered_at = ?,
+          last_reconciled_at = CASE WHEN ? = 0 THEN ? ELSE last_reconciled_at END
+         WHERE channel_id = ?`,
+      ).bind(hasMore ? oldestArchiveTs : null, nowIso, hasMore ? 1 : 0, nowIso, cid).run().catch(() => {});
+    }
+  }
+
+  // Schedule next irregular jittered run
+  const minM = cfg.min_interval_minutes;
+  const maxM = Math.max(minM, cfg.max_interval_minutes);
+  const jitterMin = minM + Math.floor(Math.random() * (maxM - minM + 1));
+  const nextMs = nowMs + jitterMin * 60 * 1000;
+  const result = {
+    skipped: false,
+    active_synced: activeSynced,
+    archived_synced: archivedSynced,
+    channels_checked: checkedChannels,
+    rate_limited: rateLimited,
+    next_run_in_minutes: jitterMin,
+    next_run_after_iso: new Date(nextMs).toISOString(),
+  };
+
+  await env.DB.prepare(
+    `UPDATE sync_config SET next_run_after_ms = ?, last_run_at = ?, last_result_json = ?, updated_at = ? WHERE id = 1`,
+  ).bind(nextMs, nowIso, JSON.stringify(result), nowIso).run().catch(() => {});
+
+  return result;
 }
 export default {
   async fetch(request, env) {
@@ -1463,8 +1564,48 @@ export default {
       return jsonResponse({ tags: res.results || [] }, 200, request, env);
     }
 
+    if (url.pathname === "/v1/sync/config" && request.method === "GET") {
+      const cfg = await loadSyncConfig(env);
+      return jsonResponse(cfg, 200, request, env);
+    }
+
+    if (url.pathname === "/v1/sync/config" && request.method === "PUT") {
+      const body = await request.json();
+      const cur = await loadSyncConfig(env);
+      const next = {
+        enabled: body.enabled !== undefined ? (body.enabled ? 1 : 0) : (cur.enabled ? 1 : 0),
+        auth_prefix: body.auth_prefix !== undefined ? String(body.auth_prefix).trim() : cur.auth_prefix,
+        guild_ids_json: JSON.stringify(Array.isArray(body.guild_ids) ? body.guild_ids.map(String).filter(Boolean) : cur.guild_ids),
+        channel_ids_json: JSON.stringify(Array.isArray(body.channel_ids) ? body.channel_ids.map(String).filter(Boolean) : cur.channel_ids),
+        min_interval_minutes: body.min_interval_minutes !== undefined ? Math.max(15, Number(body.min_interval_minutes)) : cur.min_interval_minutes,
+        max_interval_minutes: body.max_interval_minutes !== undefined ? Math.max(30, Number(body.max_interval_minutes)) : cur.max_interval_minutes,
+        channels_per_run: body.channels_per_run !== undefined ? Math.min(10, Math.max(1, Number(body.channels_per_run))) : cur.channels_per_run,
+        threads_per_channel: body.threads_per_channel !== undefined ? Math.min(50, Math.max(1, Number(body.threads_per_channel))) : cur.threads_per_channel,
+        include_active_threads: body.include_active_threads !== undefined ? (body.include_active_threads ? 1 : 0) : (cur.include_active_threads ? 1 : 0),
+        backfill_archived: body.backfill_archived !== undefined ? (body.backfill_archived ? 1 : 0) : (cur.backfill_archived ? 1 : 0),
+        sync_images: body.sync_images !== undefined ? (body.sync_images ? 1 : 0) : (cur.sync_images ? 1 : 0),
+        next_run_after_ms: body.reset_timer ? 0 : cur.next_run_after_ms,
+        updated_at: new Date().toISOString(),
+      };
+      await env.DB.prepare(
+        `UPDATE sync_config SET
+          enabled=?, auth_prefix=?, guild_ids_json=?, channel_ids_json=?,
+          min_interval_minutes=?, max_interval_minutes=?, channels_per_run=?,
+          threads_per_channel=?, include_active_threads=?, backfill_archived=?,
+          sync_images=?, next_run_after_ms=?, updated_at=?
+         WHERE id = 1`,
+      ).bind(
+        next.enabled, next.auth_prefix, next.guild_ids_json, next.channel_ids_json,
+        next.min_interval_minutes, next.max_interval_minutes, next.channels_per_run,
+        next.threads_per_channel, next.include_active_threads, next.backfill_archived,
+        next.sync_images, next.next_run_after_ms, next.updated_at,
+      ).run();
+      return jsonResponse(await loadSyncConfig(env), 200, request, env);
+    }
+
     if (url.pathname === "/v1/sync/trigger" && request.method === "POST") {
-      const result = await runScheduledIndexSync(env);
+      const force = url.searchParams.get("force") !== "0";
+      const result = await runScheduledIndexSync(env, { force });
       return jsonResponse(result, 200, request, env);
     }
 
