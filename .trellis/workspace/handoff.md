@@ -1,11 +1,11 @@
 # Odysseia-Forum 生产上线与交接清单
 
-- **交接时间**：2026-12-29 13:31（Asia/Taipei）
+- **交接时间**：2026-12-29 13:37（Asia/Taipei）
 - **仓库路径**：`/home/jiozhaoyue/Repo/Github-repo/jiozhaoyue-fork/Odysseia-Forum`
-- **唯一主分支**：`main`（提交并推送至 `origin/main`）
-- **生产域名**：`https://odysseia-indexer.zhaoyuecst.us.ci`（Worker Version `6925db73-df61-4b9c-909f-96e67182173e`）
+- **唯一主分支**：`main`（已提交并推送至 `origin/main`：`f3f086ba6c5c8c98d020a2de982efc6f6ce207c6`）
+- **生产域名**：`https://odysseia-indexer.zhaoyuecst.us.ci`（Worker Version `e9be67aa-a6de-44c7-84b3-fe8ace96f6f8`）
 - **运维/RBAC/报警手册**：[docs/operations-and-rbac.md](../../docs/operations-and-rbac.md)
-- **整体状态**：**已完成多租户 RBAC 强隔离、Banner 审核队列、Webhook/死信心跳实时检测报警、全套运维文档、双角色 CDP 审计（16/16）与新版 Worker 部署上线**。
+- **整体状态**：**已全量上线并通过真实 Cloudflare 边缘 `13:30` Cron 验证**（`DISCORD_TOKEN` 已加密写入且误名 Secret 已删除；User Token `/threads/search` + `first_messages` + `authors` + Snowflake 活跃时间已生效；多租户 RBAC 强隔离 + Banner 审核 + Webhook/心跳报警 + 文档 + OpenAPI 契约同步完成；6 个新增 v2 弹窗/视图已回贴原上游 `027c3ec` `main.css` 类与 `<Transition>` 动效）。
 
 ---
 
@@ -97,5 +97,6 @@
   npx wrangler d1 execute odysseia-index --remote --command "UPDATE threads SET is_deleted = 1 WHERE channel_id IN ('1399019985460002958','1454734364679209042','1381148770351452170','1374594860316885054','1374491950161330277','1478612181791805532','1478602759824605184','1478601598988058784','1478601323007184977','1478612260929802352','1475904480255021086','1512412299460214896');"
   ```
 
-### [P2 · 后续观察] 3. 观察下一个到期窗口（`2026-12-29T11:43:50Z` 后首个 `*/30` Cron）由 Cloudflare Worker 出口 IP 实跑结果（如遇 CF 共享出口 403/1015，可在「同步与系统」切 `api_base` 至自建出口代理）。
-### [P2 · 仓外遗留] 4. `cross-ops-repo` 本地变更待按需提交推送（未在本轮触碰）
+### [P2 · 后续观察] 3. 观察下一个到期窗口（`2026-12-29T12:09:30Z` 后首个 `*/30` Cron）；如需主动告警与死信心跳，按 [docs/operations-and-rbac.md](../../docs/operations-and-rbac.md) 配置 `ALERT_WEBHOOK_URL` 与 `HEARTBEAT_URL` Secret。
+### [P2 · 安全提示] 4. GitHub push 提示默认分支存在 38 条历史 Dependabot 漏洞告警（3 critical, 13 high, 18 moderate, 4 low），本轮未改动依赖。
+### [P2 · 仓外遗留] 5. `cross-ops-repo` 本地变更待按需提交推送（未在本轮触碰）
