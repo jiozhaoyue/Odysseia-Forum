@@ -119,6 +119,27 @@ CREATE TABLE IF NOT EXISTS banner_items (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_banner_scope ON banner_items(target_scope, status);
+
+CREATE TABLE IF NOT EXISTS sync_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 1,
+    auth_prefix TEXT NOT NULL DEFAULT '',
+    guild_ids_json TEXT NOT NULL DEFAULT '[]',
+    channel_ids_json TEXT NOT NULL DEFAULT '[]',
+    min_interval_minutes INTEGER NOT NULL DEFAULT 180,
+    max_interval_minutes INTEGER NOT NULL DEFAULT 420,
+    channels_per_run INTEGER NOT NULL DEFAULT 2,
+    threads_per_channel INTEGER NOT NULL DEFAULT 25,
+    include_active_threads INTEGER NOT NULL DEFAULT 1,
+    backfill_archived INTEGER NOT NULL DEFAULT 1,
+    sync_images INTEGER NOT NULL DEFAULT 0,
+    next_run_after_ms INTEGER NOT NULL DEFAULT 0,
+    last_run_at TEXT,
+    last_result_json TEXT NOT NULL DEFAULT '{}',
+    settings_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+INSERT OR IGNORE INTO sync_config (id) VALUES (1);
 """
 
 
@@ -196,6 +217,85 @@ class SqlitePersonalStore:
 
     def ensure_schema(self) -> None:
         self._conn.executescript(PERSONAL_SQLITE_SCHEMA)
+        cols = {
+            str(r[1]) for r in self._conn.execute("PRAGMA table_info(sync_config)").fetchall()
+        }
+        if "settings_json" not in cols:
+            self._conn.execute(
+                "ALTER TABLE sync_config ADD COLUMN settings_json TEXT NOT NULL DEFAULT '{}'"
+            )
+
+    def get_sync_config(self, *, defaults: dict[str, Any] | None = None, token_configured: bool = False) -> dict[str, Any]:
+        self._conn.execute("INSERT OR IGNORE INTO sync_config (id) VALUES (1)")
+        row = self._conn.execute("SELECT * FROM sync_config WHERE id = 1").fetchone()
+        base_settings = dict((defaults or {}).get("settings") or {})
+        raw_settings = json.loads(row["settings_json"] or "{}") if row and row["settings_json"] else {}
+        if isinstance(raw_settings, dict):
+            base_settings.update(raw_settings)
+        min_m = max(1, min(10080, int(row["min_interval_minutes"] if row else (defaults or {}).get("min_interval_minutes", 180))))
+        max_m = max(min_m, min(10080, int(row["max_interval_minutes"] if row else (defaults or {}).get("max_interval_minutes", 420))))
+        return {
+            "enabled": bool(row["enabled"]) if row else True,
+            "auth_prefix": str(row["auth_prefix"] or "").strip() if row else str((defaults or {}).get("auth_prefix", "")),
+            "guild_ids": json.loads(row["guild_ids_json"] or "[]") if row else list((defaults or {}).get("guild_ids") or []),
+            "channel_ids": json.loads(row["channel_ids_json"] or "[]") if row else list((defaults or {}).get("channel_ids") or []),
+            "min_interval_minutes": min_m,
+            "max_interval_minutes": max_m,
+            "channels_per_run": max(1, min(50, int(row["channels_per_run"] if row else 2))),
+            "threads_per_channel": max(1, min(100, int(row["threads_per_channel"] if row else 25))),
+            "include_active_threads": bool(row["include_active_threads"]) if row else True,
+            "backfill_archived": bool(row["backfill_archived"]) if row else True,
+            "sync_images": bool(row["sync_images"]) if row else False,
+            "next_run_after_ms": int(row["next_run_after_ms"] or 0) if row else 0,
+            "last_run_at": row["last_run_at"] if row else None,
+            "last_result": json.loads(row["last_result_json"] or "{}") if row else {},
+            "settings": base_settings,
+            "token_configured": token_configured,
+        }
+
+    def save_sync_config(
+        self,
+        patch: dict[str, Any],
+        *,
+        defaults: dict[str, Any] | None = None,
+        token_configured: bool = False,
+    ) -> dict[str, Any]:
+        cur = self.get_sync_config(defaults=defaults, token_configured=token_configured)
+        min_m = max(1, min(10080, int(patch.get("min_interval_minutes", cur["min_interval_minutes"]))))
+        max_m = max(min_m, min(10080, int(patch.get("max_interval_minutes", cur["max_interval_minutes"]))))
+        merged_settings = dict(cur["settings"])
+        if isinstance(patch.get("settings"), dict):
+            merged_settings.update(patch["settings"])
+        guild_ids = [str(x).strip() for x in patch["guild_ids"] if str(x).strip()] if isinstance(patch.get("guild_ids"), list) else cur["guild_ids"]
+        channel_ids = [str(x).strip() for x in patch["channel_ids"] if str(x).strip()] if isinstance(patch.get("channel_ids"), list) else cur["channel_ids"]
+        next_after = 0 if patch.get("reset_timer") else cur["next_run_after_ms"]
+        self._conn.execute(
+            """
+            UPDATE sync_config SET
+                enabled=?, auth_prefix=?, guild_ids_json=?, channel_ids_json=?,
+                min_interval_minutes=?, max_interval_minutes=?, channels_per_run=?,
+                threads_per_channel=?, include_active_threads=?, backfill_archived=?,
+                sync_images=?, next_run_after_ms=?, settings_json=?, updated_at=?
+            WHERE id = 1
+            """,
+            (
+                int(bool(patch.get("enabled", cur["enabled"]))),
+                str(patch.get("auth_prefix", cur["auth_prefix"])).strip(),
+                json.dumps(guild_ids, ensure_ascii=False),
+                json.dumps(channel_ids, ensure_ascii=False),
+                min_m,
+                max_m,
+                max(1, min(50, int(patch.get("channels_per_run", cur["channels_per_run"])))),
+                max(1, min(100, int(patch.get("threads_per_channel", cur["threads_per_channel"])))),
+                int(bool(patch.get("include_active_threads", cur["include_active_threads"]))),
+                int(bool(patch.get("backfill_archived", cur["backfill_archived"]))),
+                int(bool(patch.get("sync_images", cur["sync_images"]))),
+                next_after,
+                json.dumps(merged_settings, ensure_ascii=False),
+                utc_now_iso(),
+            ),
+        )
+        return self.get_sync_config(defaults=defaults, token_configured=token_configured)
 
     def _recalc_booklist_count(self, booklist_id: str) -> None:
         cnt = self._conn.execute(
@@ -879,6 +979,11 @@ class SqlitePersonalStore:
                     tlist.append(rd)
                 d["threads"] = tlist
 
+        if scope == "all":
+            safe_cfg = self.get_sync_config()
+            safe_cfg.pop("token_configured", None)
+            d["sync_config"] = safe_cfg
+
         return payload
 
     def import_data(
@@ -1044,6 +1149,10 @@ class SqlitePersonalStore:
                 self._recalc_booklist_collections(bl["booklist_id"])
 
             self._conn.execute("COMMIT")
+            raw_data = raw.get("data") if isinstance(raw.get("data"), dict) else raw
+            if isinstance(raw_data.get("sync_config"), dict):
+                self.save_sync_config(raw_data["sync_config"])
+                counts["sync_config"] = 1
             return counts
         except Exception:
             self._conn.execute("ROLLBACK")

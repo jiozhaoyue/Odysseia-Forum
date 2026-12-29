@@ -67,13 +67,35 @@ class SourceSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     adapter: str = "discord_rest"
+    auth_prefix: str = "Bot"
     guild_id: str = ""
+    guild_ids: list[str] = Field(default_factory=list)
     channel_ids: list[str] = Field(default_factory=list)
     discord_api_base: str = "https://discord.com/api/v10"
     proxy_url: str = ""
     request_timeout_s: float = Field(default=15.0, gt=0)
     bot_token_env: str = "ODY_DISCORD_BOT_TOKEN"
     snapshot_db_path: str = ""
+
+
+class RankingSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ucb_strength_weight: float = Field(default=1.0, ge=0)
+    ucb_exploration_factor: float = Field(default=1.0, ge=0)
+    ucb_pool_size: int = Field(default=500, ge=50, le=5000)
+    default_sort_method: Literal[
+        "comprehensive", "created_at", "last_active", "reaction_count", "reply_count", "updated_at"
+    ] = "comprehensive"
+    default_page_size: int = Field(default=24, ge=1, le=100)
+    available_tags_limit: int = Field(default=100, ge=10, le=500)
+
+
+class UISettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    site_title: str = "Odysseia 索引站"
+    default_exemption_markers: list[str] = Field(default_factory=lambda: ["禁", "🈲"])
 
 
 class WorkerSettings(BaseModel):
@@ -108,6 +130,7 @@ class MediaSettings(BaseModel):
     cover_webp_q: int = Field(default=78, ge=10, le=100)
     refresh_queue_rps: float = Field(default=0.5, gt=0)
     refresh_cooldown_s: int = Field(default=180, ge=1)
+    refresh_batch_limit: int = Field(default=20, ge=1, le=50)
 
 
 class AuthSettings(BaseModel):
@@ -135,6 +158,17 @@ class SyncSettings(BaseModel):
 
     d1_daily_write_budget: int = Field(default=70000, ge=1)
     d1_batch_rows: int = Field(default=500, ge=1)
+    enabled: bool = True
+    min_interval_minutes: int = Field(default=180, ge=1, le=10080)
+    max_interval_minutes: int = Field(default=420, ge=1, le=10080)
+    channels_per_run: int = Field(default=2, ge=1, le=50)
+    threads_per_channel: int = Field(default=25, ge=1, le=100)
+    include_active_threads: bool = True
+    backfill_archived: bool = True
+    sync_images: bool = False
+    reconcile_cooldown_hours: int = Field(default=12, ge=0, le=720)
+    fetch_starter_message: bool = False
+    max_429_cooldown_minutes: int = Field(default=60, ge=1, le=1440)
 
 
 class AppSettings(BaseModel):
@@ -148,6 +182,8 @@ class AppSettings(BaseModel):
     queue: QueueSettings = Field(default_factory=QueueSettings)
     ratelimit: RateLimitSettings = Field(default_factory=RateLimitSettings)
     source: SourceSettings = Field(default_factory=SourceSettings)
+    ranking: RankingSettings = Field(default_factory=RankingSettings)
+    ui: UISettings = Field(default_factory=UISettings)
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
     ingest: IngestSettings = Field(default_factory=IngestSettings)
     media: MediaSettings = Field(default_factory=MediaSettings)
@@ -230,6 +266,28 @@ def _apply_env_overrides(data: dict[str, Any], env: dict[str, str]) -> dict[str,
         out.setdefault("storage", {})
         out["storage"] = dict(out["storage"])
         out["storage"]["db_path"] = env["ODY_DB_PATH"]
+    if "ODY_DISCORD_AUTH_PREFIX" in env:
+        out.setdefault("source", {})
+        out["source"] = dict(out["source"])
+        out["source"]["auth_prefix"] = env["ODY_DISCORD_AUTH_PREFIX"].strip()
+    if env.get("ODY_DISCORD_GUILD_IDS"):
+        out.setdefault("source", {})
+        out["source"] = dict(out["source"])
+        raw_g = _coerce_env_value(env["ODY_DISCORD_GUILD_IDS"])
+        out["source"]["guild_ids"] = (
+            [str(x).strip() for x in raw_g if str(x).strip()]
+            if isinstance(raw_g, list)
+            else [x.strip() for x in str(raw_g).split(",") if x.strip()]
+        )
+    if env.get("ODY_DISCORD_FORUM_CHANNEL_IDS"):
+        out.setdefault("source", {})
+        out["source"] = dict(out["source"])
+        raw_c = _coerce_env_value(env["ODY_DISCORD_FORUM_CHANNEL_IDS"])
+        out["source"]["channel_ids"] = (
+            [str(x).strip() for x in raw_c if str(x).strip()]
+            if isinstance(raw_c, list)
+            else [x.strip() for x in str(raw_c).split(",") if x.strip()]
+        )
     for key, raw in env.items():
         if not key.startswith("ODY_") or "__" not in key:
             continue

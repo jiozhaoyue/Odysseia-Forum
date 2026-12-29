@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, watch } from 'vue'
 import {
   searchPosts,
+  getRuntimeConfig,
   getChannels,
   getTags,
   getFollows,
@@ -14,8 +15,17 @@ import {
   removeCollection as apiRemoveCollection,
   getBanners,
 } from '../api'
+import { SITE_TITLE } from '../config'
 
 export const useAppStore = defineStore('app', () => {
+  // Runtime config hydrated from /v1/meta/config
+  const runtimeConfig = ref(null)
+  const siteTitle = computed(() => runtimeConfig.value?.site_title || SITE_TITLE)
+  const defaultPageSize = computed(() => {
+    const n = Number(runtimeConfig.value?.default_page_size || 0)
+    return n >= 1 && n <= 100 ? n : 24
+  })
+
   // View state
   const view = ref('search')
   const channelId = ref(null)
@@ -30,8 +40,9 @@ export const useAppStore = defineStore('app', () => {
   const activeEnd = ref('')
   const reactionMin = ref('')
   const reactionMax = ref('')
-  const sortMethod = ref('last_active')
+  const sortMethod = ref('comprehensive')
   const sortOrder = ref('desc')
+  let sortFromUrl = false
 
   // Advanced filter modal
   const advancedFilterVisible = ref(false)
@@ -71,6 +82,7 @@ export const useAppStore = defineStore('app', () => {
   const booklistPickerThread = ref(null)
   const prefsModalVisible = ref(false)
   const dataModalVisible = ref(false)
+  const syncModalVisible = ref(false)
 
   // Toast
   const toastMessage = ref('')
@@ -130,12 +142,12 @@ export const useAppStore = defineStore('app', () => {
   }
 
   function buildReactionRange() {
-    const min = reactionMin.value ? String(reactionMin.value).trim() : ''
-    const max = reactionMax.value ? String(reactionMax.value).trim() : ''
-    if (!min && !max) return '[0, 10000000)'
-    const lo = min || '0'
-    const hi = max || '10000000'
-    return `[${lo}, ${hi}]`
+    const min = reactionMin.value !== '' && reactionMin.value !== null ? String(reactionMin.value).trim() : ''
+    const max = reactionMax.value !== '' && reactionMax.value !== null ? String(reactionMax.value).trim() : ''
+    if (!min && !max) return null
+    if (min && max) return `[${min}, ${max}]`
+    if (min) return `[${min}, 100000000]`
+    return `[0, ${max}]`
   }
 
   const hasAdvancedFilters = computed(() =>
@@ -183,6 +195,8 @@ export const useAppStore = defineStore('app', () => {
     searchAbortController = controller
 
     const excludeIds = reset ? [] : collectLoadedThreadIds()
+    const reactionRange = buildReactionRange()
+    const pageLimit = Math.max(1, Math.min(100, Number(preferences.value?.results_per_page || defaultPageSize.value)))
     const body = {
       channel_ids: channelId.value ? [String(channelId.value)] : [],
       include_tags: Array.from(includedTags.value),
@@ -193,12 +207,12 @@ export const useAppStore = defineStore('app', () => {
       created_before: dateEnd.value || null,
       active_after: activeStart.value || null,
       active_before: activeEnd.value || null,
-      reaction_count_range: buildReactionRange(),
       sort_method: sortMethod.value,
       sort_order: sortOrder.value,
-      limit: 20,
+      limit: pageLimit,
       offset: reset ? 0 : results.value.length,
     }
+    if (reactionRange) body.reaction_count_range = reactionRange
 
     if (excludeIds.length) body.exclude_thread_ids = excludeIds
 
@@ -320,8 +334,11 @@ export const useAppStore = defineStore('app', () => {
 
       if (authorQuery) {
         const author = t.author || {}
-        const name = (author.username || author.global_name || '').toLowerCase()
-        if (!name.includes(authorQuery.toLowerCase())) return false
+        const hay = [author.name, author.display_name, author.global_name, author.username]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase()
+        if (!hay.includes(authorQuery.toLowerCase())) return false
       }
 
       if (keywordTokens.length) {
@@ -565,7 +582,10 @@ export const useAppStore = defineStore('app', () => {
     if (params.get('active_to')) activeEnd.value = params.get('active_to')
     if (params.get('rmin')) reactionMin.value = params.get('rmin')
     if (params.get('rmax')) reactionMax.value = params.get('rmax')
-    if (params.get('sort')) sortMethod.value = params.get('sort')
+    if (params.get('sort')) {
+      sortMethod.value = params.get('sort')
+      sortFromUrl = true
+    }
     if (params.get('order') === 'asc') sortOrder.value = 'asc'
     const tags = params.get('tags')
     if (tags) tags.split(',').filter(Boolean).forEach((t) => includedTags.value.add(t.trim()))
@@ -695,13 +715,28 @@ export const useAppStore = defineStore('app', () => {
     view.value === 'search' && results.value.length > 0 && results.value.length < totalResults.value
   )
 
+  async function loadRuntimeConfig() {
+    const cfg = await getRuntimeConfig()
+    if (!cfg) return
+    runtimeConfig.value = cfg
+    if (cfg.site_title) document.title = cfg.site_title
+    if (!sortFromUrl && cfg.default_sort_method) {
+      sortMethod.value = cfg.default_sort_method
+    }
+  }
+
   async function loadChannels() {
     const data = await getChannels()
     if (Array.isArray(data)) {
       channels.value = data.map((c) => ({
         id: String(c.channel_id ?? c.id),
+        guild_id: String(c.guild_id || ''),
         name: c.name || String(c.channel_id ?? c.id),
         tags: Array.isArray(c.available_tags) ? c.available_tags : [],
+        thread_count: Number(c.thread_count || 0),
+        archive_before_ts: c.archive_before_ts || null,
+        last_discovered_at: c.last_discovered_at || null,
+        last_reconciled_at: c.last_reconciled_at || null,
       }))
     }
     const tagsRes = await getTags(channelId.value || '', 200)
@@ -711,6 +746,7 @@ export const useAppStore = defineStore('app', () => {
   }
 
   return {
+    runtimeConfig, siteTitle, defaultPageSize,
     view, channelId, channels, sidebarOpen,
     query, dateStart, dateEnd, activeStart, activeEnd,
     reactionMin, reactionMax, sortMethod, sortOrder,
@@ -721,7 +757,7 @@ export const useAppStore = defineStore('app', () => {
     followThreads, followTotal, followFetched, followAvailableTags,
     followNeedsRefresh, unreadCount,
     collectedThreadIds, followedThreadIds, myBooklists, preferences,
-    booklistPickerThread, prefsModalVisible, dataModalVisible,
+    booklistPickerThread, prefsModalVisible, dataModalVisible, syncModalVisible,
     detailPost, detailVisible,
     toastMessage, toastVisible,
     resumeData, resumeVisible,
@@ -738,6 +774,6 @@ export const useAppStore = defineStore('app', () => {
     applyAuthorSearch, clearAdvancedFilters,
     saveStateToUrl, loadStateFromUrl,
     saveBrowseState, tryResumeBrowse, acceptResume, rejectResume, dismissResume,
-    restoreBrowseState, loadChannels,
+    restoreBrowseState, loadRuntimeConfig, loadChannels,
   }
 })

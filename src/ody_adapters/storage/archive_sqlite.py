@@ -187,10 +187,10 @@ class SQLiteArchiveStore:
         self.read_only = read_only
         if read_only:
             uri = f"file:{quote(str(self.db_path))}?mode=ro"
-            self._conn = sqlite3.connect(uri, uri=True)
+            self._conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
         else:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            self._conn = sqlite3.connect(str(self.db_path), timeout=60.0)
+            self._conn = sqlite3.connect(str(self.db_path), timeout=60.0, check_same_thread=False)
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA synchronous=NORMAL")
             self._conn.execute("PRAGMA temp_store=MEMORY")
@@ -648,3 +648,132 @@ class SQLiteArchiveStore:
             json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
         )
         return counts
+
+    def _safe_count(self, table: str, where_sql: str = "", params: list[Any] | None = None) -> int:
+        if not _table_exists(self._conn, table):
+            return 0
+        row = self._conn.execute(f"SELECT COUNT(*) FROM {table} {where_sql}", params or []).fetchone()
+        return int(row[0]) if row else 0
+
+    def api_summary(self) -> dict[str, int]:
+        return {
+            "threads": self._safe_count("threads", "WHERE is_deleted = 0"),
+            "cards": self._safe_count("cards"),
+            "card_versions": self._safe_count("card_versions"),
+            "reviews": self._safe_count("reviews"),
+            "shortlist": self._safe_count("shortlist"),
+            "pins": self._safe_count("thread_pins"),
+        }
+
+    def list_cards(
+        self, *, status: str | None = None, q: str | None = None, limit: int = 100, offset: int = 0
+    ) -> dict[str, Any]:
+        lim = max(1, min(500, int(limit)))
+        off = max(0, int(offset))
+        if not _table_exists(self._conn, "cards"):
+            return {"items": [], "total": 0, "limit": lim, "offset": off}
+        where: list[str] = []
+        params: list[Any] = []
+        if status:
+            where.append("status = ?")
+            params.append(status.strip())
+        if q:
+            like = f"%{q.strip()}%"
+            where.append("(card_name LIKE ? OR notes LIKE ? OR asset_rel_path LIKE ?)")
+            params.extend([like, like, like])
+        where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+        total = self._safe_count("cards", where_sql, params)
+        rows = self._conn.execute(
+            f"SELECT * FROM cards {where_sql} ORDER BY updated_ms DESC LIMIT ? OFFSET ?",
+            [*params, lim, off],
+        ).fetchall()
+        return {"items": [dict(r) for r in rows], "total": total, "limit": lim, "offset": off}
+
+    def list_reviews(
+        self, *, lane: str | None = None, verdict: str | None = None, limit: int = 100, offset: int = 0
+    ) -> dict[str, Any]:
+        lim = max(1, min(500, int(limit)))
+        off = max(0, int(offset))
+        if not _table_exists(self._conn, "reviews"):
+            return {"items": [], "total": 0, "limit": lim, "offset": off}
+        where: list[str] = []
+        params: list[Any] = []
+        if lane:
+            where.append("lane = ?")
+            params.append(lane.strip())
+        if verdict:
+            where.append("verdict = ?")
+            params.append(verdict.strip())
+        where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+        total = self._safe_count("reviews", where_sql, params)
+        rows = self._conn.execute(
+            f"SELECT * FROM reviews {where_sql} ORDER BY rank_score DESC LIMIT ? OFFSET ?",
+            [*params, lim, off],
+        ).fetchall()
+        return {"items": [dict(r) for r in rows], "total": total, "limit": lim, "offset": off}
+
+    def list_shortlist(
+        self, *, lane: str | None = None, limit: int = 100, offset: int = 0
+    ) -> dict[str, Any]:
+        lim = max(1, min(500, int(limit)))
+        off = max(0, int(offset))
+        if not _table_exists(self._conn, "shortlist"):
+            return {"items": [], "total": 0, "limit": lim, "offset": off}
+        if lane:
+            total = self._safe_count("shortlist", "WHERE lane = ?", [lane.strip()])
+            rows = self._conn.execute(
+                "SELECT * FROM shortlist WHERE lane = ? ORDER BY rank ASC LIMIT ? OFFSET ?",
+                (lane.strip(), lim, off),
+            ).fetchall()
+        else:
+            total = self._safe_count("shortlist")
+            rows = self._conn.execute(
+                "SELECT * FROM shortlist ORDER BY lane ASC, rank ASC LIMIT ? OFFSET ?",
+                (lim, off),
+            ).fetchall()
+        return {"items": [dict(r) for r in rows], "total": total, "limit": lim, "offset": off}
+
+    def get_thread_archive(self, thread_id: str) -> dict[str, Any]:
+        tid = str(thread_id)
+        card = (
+            self._conn.execute("SELECT * FROM cards WHERE thread_id = ?", (tid,)).fetchone()
+            if _table_exists(self._conn, "cards")
+            else None
+        )
+        versions = (
+            self._conn.execute(
+                "SELECT * FROM card_versions WHERE thread_id = ? ORDER BY is_latest DESC, version_key DESC",
+                (tid,),
+            ).fetchall()
+            if _table_exists(self._conn, "card_versions")
+            else []
+        )
+        review = (
+            self._conn.execute("SELECT * FROM reviews WHERE thread_id = ?", (tid,)).fetchone()
+            if _table_exists(self._conn, "reviews")
+            else None
+        )
+        shortlist_rows = (
+            self._conn.execute(
+                "SELECT * FROM shortlist WHERE thread_id = ? ORDER BY lane ASC, rank ASC",
+                (tid,),
+            ).fetchall()
+            if _table_exists(self._conn, "shortlist")
+            else []
+        )
+        pins = (
+            self._conn.execute(
+                "SELECT * FROM thread_pins WHERE thread_id = ? ORDER BY ts_ms ASC",
+                (tid,),
+            ).fetchall()
+            if _table_exists(self._conn, "thread_pins")
+            else []
+        )
+        return {
+            "thread_id": tid,
+            "card": dict(card) if card else None,
+            "card_versions": [dict(r) for r in versions],
+            "review": dict(review) if review else None,
+            "shortlist": [dict(r) for r in shortlist_rows],
+            "pins": [dict(r) for r in pins],
+        }

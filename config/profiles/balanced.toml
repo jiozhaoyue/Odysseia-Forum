@@ -34,11 +34,25 @@ jitter_ratio = 0.2
 
 [source]
 adapter = "discord_rest"
+auth_prefix = "Bot"
 guild_id = ""
+guild_ids = []
 channel_ids = []
 discord_api_base = "https://discord.com/api/v10"
 proxy_url = ""
 request_timeout_s = 15.0
+
+[ranking]
+ucb_strength_weight = 1.0
+ucb_exploration_factor = 1.0
+ucb_pool_size = 500
+default_sort_method = "comprehensive"
+default_page_size = 24
+available_tags_limit = 100
+
+[ui]
+site_title = "Odysseia 索引站"
+default_exemption_markers = ["禁", "🈲"]
 
 [worker]
 procs = 1
@@ -79,3 +93,14 @@ enable_docs = true
 [sync]
 d1_daily_write_budget = 70000
 d1_batch_rows = 500
+enabled = true
+min_interval_minutes = 180
+max_interval_minutes = 420
+channels_per_run = 2
+threads_per_channel = 25
+include_active_threads = true
+backfill_archived = true
+sync_images = false
+reconcile_cooldown_hours = 12
+fetch_starter_message = false
+max_429_cooldown_minutes = 60

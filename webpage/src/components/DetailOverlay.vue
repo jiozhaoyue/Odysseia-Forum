@@ -54,6 +54,57 @@
 
               <!-- Content -->
               <div class="md-content text-sm text-gray-300 mb-6" v-html="parsedContent" />
+
+              <!-- Archive metadata (card, versions, review, pins) -->
+              <section
+                v-if="hasArchiveData"
+                class="mt-4 pt-4 border-t border-white/10 space-y-3 text-xs"
+              >
+                <div v-if="archiveData.card" class="p-3 rounded-xl bg-discord-sidebar/80 border border-white/10 space-y-1">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="font-semibold text-white">角色卡：{{ archiveData.card.card_name || '未命名' }}</span>
+                    <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px]">{{ archiveData.card.status }}</span>
+                  </div>
+                  <div v-if="archiveData.card.asset_rel_path" class="text-[11px] text-discord-muted font-mono break-all">
+                    {{ archiveData.card.asset_rel_path }}
+                  </div>
+                  <div v-if="archiveData.card.notes" class="text-gray-300">{{ archiveData.card.notes }}</div>
+                </div>
+
+                <div v-if="archiveData.review" class="p-3 rounded-xl bg-discord-sidebar/80 border border-white/10 space-y-1">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="font-semibold text-white">评审记录 · {{ archiveData.review.lane || '默认' }}</span>
+                    <span class="px-2 py-0.5 rounded bg-discord-primary/20 text-discord-primary text-[10px]">
+                      {{ archiveData.review.verdict }} · {{ Number(archiveData.review.rank_score || 0).toFixed(1) }}
+                    </span>
+                  </div>
+                  <div v-if="archiveData.review.reason" class="text-gray-300">{{ archiveData.review.reason }}</div>
+                </div>
+
+                <div v-if="archiveData.card_versions?.length" class="space-y-1.5">
+                  <div class="font-semibold text-gray-200">版本记录 ({{ archiveData.card_versions.length }})</div>
+                  <div
+                    v-for="ver in archiveData.card_versions"
+                    :key="ver.version_key"
+                    class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-lg bg-discord-sidebar/60 border border-white/5 text-[11px]"
+                  >
+                    <span class="text-gray-200 truncate">{{ ver.label || ver.filename || ver.version_key }}</span>
+                    <span class="text-discord-muted">{{ ver.is_latest ? '最新' : ver.state }}</span>
+                  </div>
+                </div>
+
+                <div v-if="archiveData.pins?.length" class="space-y-1.5">
+                  <div class="font-semibold text-gray-200">置顶摘录 ({{ archiveData.pins.length }})</div>
+                  <div
+                    v-for="pin in archiveData.pins"
+                    :key="pin.message_id"
+                    class="p-2.5 rounded-lg bg-discord-sidebar/60 border border-white/5 text-[11px] text-gray-300 space-y-1"
+                  >
+                    <div class="text-discord-muted">{{ pin.author_name || '作者' }}</div>
+                    <div class="whitespace-pre-wrap break-words">{{ pin.content }}</div>
+                  </div>
+                </div>
+              </section>
             </div>
 
             <!-- Bottom actions -->
@@ -121,13 +172,30 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import { useAppStore } from '../stores/app'
+import { getThreadArchive } from '../api'
 import { parseMarkdown, getAuthorAvatar, getAuthorDisplayName, getAuthorUsername, getPostLinks } from '../utils'
 import ImageCarousel from './ImageCarousel.vue'
 
 const store = useAppStore()
+const archiveData = ref(null)
+
+const hasArchiveData = computed(() => {
+  const d = archiveData.value
+  if (!d) return false
+  return Boolean(d.card || d.review || (d.card_versions?.length) || (d.pins?.length))
+})
+
+watch(() => store.detailPost?.thread_id, async (tid) => {
+  archiveData.value = null
+  if (!tid) return
+  const res = await getThreadArchive(tid)
+  if (store.detailPost && String(store.detailPost.thread_id) === String(tid) && res) {
+    archiveData.value = res
+  }
+}, { immediate: true })
 
 const user = computed(() => store.detailPost?.author || {})
 const authorAvatar = computed(() => getAuthorAvatar(user.value))

@@ -16,7 +16,7 @@
     <!-- Header -->
     <div class="p-4 font-bold text-lg text-white border-b border-white/5 flex items-center justify-between">
       <div class="flex items-center gap-2.5 min-w-0">
-        <span class="tracking-tight truncate">{{ SITE_TITLE }}</span>
+        <span class="tracking-tight truncate">{{ store.siteTitle }}</span>
       </div>
       <button class="md:hidden text-discord-muted hover:text-white transition-colors" @click="store.toggleSidebar(false)">
         <AppIcon name="close" size-class="w-5 h-5" />
@@ -75,6 +75,10 @@
           <AppIcon name="settings" size-class="w-[18px] h-[18px]" />
           <span>偏好设置</span>
         </button>
+        <button class="nav-btn nav-btn-inactive" @click="store.syncModalVisible = true; store.toggleSidebar(false)">
+          <AppIcon name="tune" size-class="w-[18px] h-[18px]" />
+          <span>同步与系统</span>
+        </button>
         <button class="nav-btn nav-btn-inactive" @click="store.dataModalVisible = true; store.toggleSidebar(false)">
           <AppIcon name="sync" size-class="w-[18px] h-[18px]" />
           <span>数据导入/导出</span>
@@ -107,7 +111,8 @@
             @click="store.view = 'search'; store.selectChannel(ch.id)"
           >
             <AppIcon name="tag" size-class="w-[16px] h-[16px]" />
-            <span class="truncate">{{ ch.name }}</span>
+            <span class="truncate flex-1 text-left">{{ ch.name }}</span>
+            <span v-if="ch.thread_count > 0" class="text-[10px] text-discord-muted flex-shrink-0">{{ ch.thread_count }}</span>
           </button>
         </div>
       </div>
@@ -138,7 +143,6 @@
 
 <script setup>
 import AppIcon from './AppIcon.vue'
-import { SITE_TITLE } from '../config'
 import { useAppStore } from '../stores/app'
 import { useAuthStore } from '../stores/auth'
 

@@ -57,14 +57,39 @@ export async function checkAuth() {
   }
 }
 
-export async function getChannels() {
-  return fetchAPI('/meta/channels', 'GET')
+export async function getRuntimeConfig() {
+  return fetchAPI('/meta/config', 'GET')
+}
+
+export async function getChannels(guildId = '') {
+  const q = guildId ? `?guild_id=${encodeURIComponent(String(guildId))}` : ''
+  return fetchAPI(`/meta/channels${q}`, 'GET')
 }
 
 export async function getTags(channelId = '', limit = 200) {
   const params = new URLSearchParams({ limit: String(limit) })
   if (channelId) params.set('channel_id', String(channelId))
   return fetchAPI(`/meta/tags?${params.toString()}`, 'GET')
+}
+
+export async function getSyncConfig() {
+  return fetchAPI('/sync/config', 'GET')
+}
+
+export async function saveSyncConfig(payload) {
+  return fetchAPI('/sync/config', 'PUT', payload)
+}
+
+export async function triggerSync(force = true) {
+  return fetchAPI(`/sync/trigger?force=${force ? '1' : '0'}`, 'POST', {})
+}
+
+export async function getArchiveSummary() {
+  return fetchAPI('/archive/summary', 'GET')
+}
+
+export async function getThreadArchive(threadId) {
+  return fetchAPI(`/threads/${encodeURIComponent(String(threadId))}/archive`, 'GET')
 }
 
 export async function searchPosts(params, signal) {

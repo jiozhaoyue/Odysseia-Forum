@@ -80,6 +80,12 @@ def build_openapi_spec() -> dict[str, Any]:
                     },
                 }
             },
+            "/v1/meta/config": {
+                "get": {
+                    "summary": "Non-secret runtime UI/ranking/feature configuration",
+                    "responses": {"200": {"description": "Runtime config"}},
+                }
+            },
             "/v1/meta/channels": {
                 "get": {
                     "summary": "Indexed channels and available tags",
@@ -184,6 +190,18 @@ def build_openapi_spec() -> dict[str, Any]:
             "/v1/update-preferences/{thread_id}": {"put": {"summary": "Save thread update preference", "responses": {"200": {"description": "OK"}}}},
             "/v1/banner/list": {"get": {"summary": "List approved banners", "responses": {"200": {"description": "OK"}}}},
             "/v1/banner/apply": {"post": {"summary": "Submit banner entry", "responses": {"200": {"description": "OK"}}}},
+            "/v1/sync/config": {
+                "get": {"summary": "Get runtime-tunable sync and ranking config", "responses": {"200": {"description": "OK"}}},
+                "put": {"summary": "Hot-update runtime-tunable sync and ranking config", "responses": {"200": {"description": "OK"}}},
+            },
+            "/v1/sync/trigger": {
+                "post": {"summary": "Trigger one scheduled sync cycle immediately", "responses": {"200": {"description": "OK"}}},
+            },
+            "/v1/archive/summary": {"get": {"summary": "Archive table counts summary", "responses": {"200": {"description": "OK"}}}},
+            "/v1/cards": {"get": {"summary": "List indexed card metadata", "responses": {"200": {"description": "OK"}}}},
+            "/v1/reviews": {"get": {"summary": "List card review verdicts", "responses": {"200": {"description": "OK"}}}},
+            "/v1/shortlist": {"get": {"summary": "List curated shortlist entries", "responses": {"200": {"description": "OK"}}}},
+            "/v1/threads/{thread_id}/archive": {"get": {"summary": "Thread archive detail (card, versions, review, shortlist, pins)", "responses": {"200": {"description": "OK"}}}},
             "/v1/data/export": {"get": {"summary": "Export personal and/or index data JSON backup", "responses": {"200": {"description": "OK"}}}},
             "/v1/data/import": {"post": {"summary": "Import v1/v2/crawler JSON backup (merge/replace)", "responses": {"200": {"description": "OK"}}}},
         },

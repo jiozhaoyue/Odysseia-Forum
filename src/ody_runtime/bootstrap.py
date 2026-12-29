@@ -201,18 +201,28 @@ def build_personal_store(settings: AppSettings) -> Any:
     )
 
 
+def build_archive_store(settings: AppSettings, *, read_only: bool = True) -> Any:
+    if settings.storage.adapter != "sqlite":
+        return None
+    from ody_adapters.storage.archive_sqlite import SQLiteArchiveStore
+
+    return SQLiteArchiveStore(resolve_db_path(settings), read_only=read_only)
+
+
 def build_discord_client(
     settings: AppSettings,
     rate_limiter: Any,
     *,
     bot_token: str | None = None,
+    auth_prefix: str | None = None,
     transport: Any = None,
 ) -> DiscordReadOnlyRestClient:
     token = (bot_token if bot_token is not None else os.environ.get(settings.source.bot_token_env, "")).strip()
     if not token and transport is None:
         raise RuntimeError(
-            f"Missing Discord bot token in environment variable {settings.source.bot_token_env}"
+            f"Missing Discord token in environment variable {settings.source.bot_token_env}"
         )
+    effective_prefix = settings.source.auth_prefix if auth_prefix is None else auth_prefix
     api_base = (
         f"{settings.ratelimit.egress_proxy_url.rstrip('/')}/api/v10"
         if settings.ratelimit.adapter == "http_egress_proxy"
@@ -222,6 +232,7 @@ def build_discord_client(
     return DiscordReadOnlyRestClient(
         bot_token=token or "mock-token",
         rate_limiter=rate_limiter,
+        auth_prefix=effective_prefix,
         api_base=api_base,
         transport=transport,
         proxy_url=settings.source.proxy_url,

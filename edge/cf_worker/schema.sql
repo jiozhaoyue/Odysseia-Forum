@@ -287,6 +287,7 @@ CREATE TABLE IF NOT EXISTS sync_config (
     next_run_after_ms INTEGER NOT NULL DEFAULT 0,
     last_run_at TEXT,
     last_result_json TEXT NOT NULL DEFAULT '{}',
+    settings_json TEXT NOT NULL DEFAULT '{}',
     updated_at TEXT NOT NULL DEFAULT ''
 );
 INSERT OR IGNORE INTO sync_config (id) VALUES (1);

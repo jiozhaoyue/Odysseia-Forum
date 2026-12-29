@@ -61,6 +61,8 @@ class SQLiteFTS5SearchAdapter:
         total_display_count: int = 1,
         exploration_factor: float = 1.0,
         strength_weight: float = 1.0,
+        ucb_pool_size: int | None = None,
+        available_tags_limit: int = 100,
     ) -> SearchResult:
         eff_channels, real_inc, real_exc, virtual_tags, ch_to_virtual = resolve_virtual_tags(
             channel_ids=query.channel_ids,
@@ -195,16 +197,27 @@ class SQLiteFTS5SearchAdapter:
             order_dir = "ASC" if query.sort_order == "asc" else "DESC"
             if query.sort_method == "comprehensive":
                 # Fetch bounded candidate set and apply exact pure-domain UCB1 score (portable across SQLite/D1).
-                rows = conn.execute(
+                pool_sql = (
                     f"""
                     SELECT t.*, a.name AS a_name, a.global_name AS a_global_name,
                            a.display_name AS a_display_name, a.avatar_url AS a_avatar_url
                     FROM threads t
                     LEFT JOIN authors a ON a.author_id = t.author_id
                     WHERE {where_sql}
-                    """,
-                    params,
-                ).fetchall()
+                    ORDER BY t.reaction_count DESC, t.last_active_at DESC
+                    LIMIT ?
+                    """
+                    if ucb_pool_size
+                    else f"""
+                    SELECT t.*, a.name AS a_name, a.global_name AS a_global_name,
+                           a.display_name AS a_display_name, a.avatar_url AS a_avatar_url
+                    FROM threads t
+                    LEFT JOIN authors a ON a.author_id = t.author_id
+                    WHERE {where_sql}
+                    """
+                )
+                pool_params = [*params, max(int(ucb_pool_size), query.limit + query.offset)] if ucb_pool_size else params
+                rows = conn.execute(pool_sql, pool_params).fetchall()
                 scored = [
                     (
                         compute_ucb1_score(
@@ -297,8 +310,9 @@ class SQLiteFTS5SearchAdapter:
                     JOIN threads t ON t.thread_id = tt.thread_id
                     WHERE t.channel_id IN ({ph}) AND t.is_deleted = 0
                     ORDER BY tt.tag_name ASC
+                    LIMIT ?
                     """,
-                    eff_channels,
+                    [*eff_channels, max(1, int(available_tags_limit))],
                 ).fetchall()
                 seen = set(available_tags)
                 for tr in trows:

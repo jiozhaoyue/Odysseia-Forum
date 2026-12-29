@@ -277,6 +277,13 @@ async function runAudit() {
         await clickByText("aside button", "数据导入/导出");
         await sleep(350);
         await auditState(vp, "data-transfer");
+        await cdp.eval(`document.querySelector('.fixed button')?.click()`);
+        await sleep(200);
+
+        // Sync & system config modal
+        await clickByText("aside button", "同步与系统");
+        await sleep(400);
+        await auditState(vp, "sync-config");
       }
 
       if (vp.name === "mobile-390") {

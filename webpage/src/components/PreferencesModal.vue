@@ -79,8 +79,8 @@ import { getPreferences, savePreferences } from '../api'
 
 const store = useAppStore()
 const form = reactive({
-  sort_method: 'last_active',
-  results_per_page: 20,
+  sort_method: 'comprehensive',
+  results_per_page: 24,
   preview_image_mode: 'thumbnail',
   include_keywords: '',
   exclude_keywords: '',
@@ -92,8 +92,8 @@ watch(() => store.prefsModalVisible, async (visible) => {
   if (!visible) return
   const p = await getPreferences()
   if (p) {
-    form.sort_method = p.sort_method || 'last_active'
-    form.results_per_page = Number(p.results_per_page || 20)
+    form.sort_method = p.sort_method || store.runtimeConfig?.default_sort_method || 'comprehensive'
+    form.results_per_page = Number(p.results_per_page || store.defaultPageSize)
     form.preview_image_mode = p.preview_image_mode || 'thumbnail'
     form.include_keywords = p.include_keywords || ''
     form.exclude_keywords = p.exclude_keywords || ''

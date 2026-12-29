@@ -32,6 +32,7 @@
     <BannerApplicationModal :visible="showBannerModal" @close="showBannerModal = false" />
     <BooklistPickerModal />
     <PreferencesModal />
+    <SyncConfigModal />
     <DataTransferModal />
     <ResumeToast />
     <AdvancedFilterModal />
@@ -62,6 +63,7 @@ import BooklistView from '../components/BooklistView.vue'
 import CollectionsView from '../components/CollectionsView.vue'
 import BooklistPickerModal from '../components/BooklistPickerModal.vue'
 import PreferencesModal from '../components/PreferencesModal.vue'
+import SyncConfigModal from '../components/SyncConfigModal.vue'
 import DataTransferModal from '../components/DataTransferModal.vue'
 import DetailOverlay from '../components/DetailOverlay.vue'
 import BannerApplicationModal from '../components/BannerApplicationModal.vue'
@@ -117,6 +119,7 @@ onMounted(async () => {
     return
   }
 
+  await store.loadRuntimeConfig()
   await Promise.all([
     store.loadChannels(),
     store.refreshCollections(),

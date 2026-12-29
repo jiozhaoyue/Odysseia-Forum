@@ -1,6 +1,7 @@
 """Stateless FastAPI read-only application factory (zero globals, zero Bot Gateway)."""
 
 import asyncio
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -8,6 +9,7 @@ from typing import Any
 from ody_core.models import MediaRefreshResult, SearchQuery
 from ody_core.settings import AppSettings
 from ody_runtime.bootstrap import (
+    build_archive_store,
     build_auth,
     build_personal_store,
     build_search,
@@ -71,6 +73,7 @@ def create_app(settings: AppSettings) -> Any:
     search_adapter = build_search(settings, tokenizer)
     auth_provider = build_auth(settings)
     personal_store = build_personal_store(settings)
+    archive_store = build_archive_store(settings, read_only=True)
     refresher = SingleflightMediaRefresher(cooldown_s=settings.media.refresh_cooldown_s)
 
     docs_url = "/docs" if settings.api.enable_docs else None
@@ -82,7 +85,48 @@ def create_app(settings: AppSettings) -> Any:
     app.state.search = search_adapter
     app.state.auth = auth_provider
     app.state.personal = personal_store
+    app.state.archive = archive_store
     app.state.refresher = refresher
+
+    def _sync_defaults() -> dict[str, Any]:
+        return {
+            "auth_prefix": settings.source.auth_prefix,
+            "guild_ids": [g for g in [settings.source.guild_id, *settings.source.guild_ids] if g],
+            "channel_ids": list(settings.source.channel_ids),
+            "min_interval_minutes": settings.sync.min_interval_minutes,
+            "max_interval_minutes": settings.sync.max_interval_minutes,
+            "channels_per_run": settings.sync.channels_per_run,
+            "threads_per_channel": settings.sync.threads_per_channel,
+            "include_active_threads": settings.sync.include_active_threads,
+            "backfill_archived": settings.sync.backfill_archived,
+            "sync_images": settings.sync.sync_images,
+            "settings": {
+                "api_base": settings.source.discord_api_base,
+                "site_title": settings.ui.site_title,
+                "reconcile_cooldown_hours": settings.sync.reconcile_cooldown_hours,
+                "fetch_starter_message": settings.sync.fetch_starter_message,
+                "max_429_cooldown_minutes": settings.sync.max_429_cooldown_minutes,
+                "request_timeout_ms": int(settings.source.request_timeout_s * 1000),
+                "default_sort_method": settings.ranking.default_sort_method,
+                "default_page_size": settings.ranking.default_page_size,
+                "ucb_strength_weight": settings.ranking.ucb_strength_weight,
+                "ucb_exploration_factor": settings.ranking.ucb_exploration_factor,
+                "ucb_pool_size": settings.ranking.ucb_pool_size,
+                "available_tags_limit": settings.ranking.available_tags_limit,
+                "refresh_cooldown_s": settings.media.refresh_cooldown_s,
+                "refresh_batch_limit": settings.media.refresh_batch_limit,
+                "default_exemption_markers": list(settings.ui.default_exemption_markers),
+                "channel_mappings": {
+                    k: [r.model_dump() for r in v] for k, v in settings.channel_mappings.items()
+                },
+            },
+        }
+
+    def _current_sync_config() -> dict[str, Any]:
+        tok_ok = bool(os.environ.get(settings.source.bot_token_env, "").strip())
+        if hasattr(app.state.personal, "get_sync_config"):
+            return app.state.personal.get_sync_config(defaults=_sync_defaults(), token_configured=tok_ok)
+        return {**_sync_defaults(), "enabled": settings.sync.enabled, "next_run_after_ms": 0, "last_run_at": None, "last_result": {}, "token_configured": tok_ok}
 
     if settings.api.cors_origins:
         allow_all = "*" in settings.api.cors_origins
@@ -110,6 +154,31 @@ def create_app(settings: AppSettings) -> Any:
     async def auth_me(principal: Any = auth_dep) -> dict[str, Any]:
         return principal.model_dump()
 
+    @app.get("/v1/meta/config")
+    async def meta_config(_principal: Any = auth_dep) -> dict[str, Any]:
+        cfg = _current_sync_config()
+        s = cfg.get("settings") or {}
+        return {
+            "site_title": s.get("site_title", settings.ui.site_title),
+            "auth_mode": settings.auth.adapter,
+            "adapter": settings.storage.adapter,
+            "default_sort_method": s.get("default_sort_method", settings.ranking.default_sort_method),
+            "default_page_size": s.get("default_page_size", settings.ranking.default_page_size),
+            "default_exemption_markers": s.get("default_exemption_markers", settings.ui.default_exemption_markers),
+            "ranking": {
+                "ucb_strength_weight": s.get("ucb_strength_weight", settings.ranking.ucb_strength_weight),
+                "ucb_exploration_factor": s.get("ucb_exploration_factor", settings.ranking.ucb_exploration_factor),
+                "ucb_pool_size": s.get("ucb_pool_size", settings.ranking.ucb_pool_size),
+            },
+            "channel_mappings": s.get("channel_mappings", {}),
+            "features": {
+                "r2_enabled": settings.media.adapter == "cloudflare_r2",
+                "sync_enabled": bool(cfg.get("enabled", True)),
+                "sync_token_configured": bool(cfg.get("token_configured", False)),
+                "archive_enabled": app.state.archive is not None,
+            },
+        }
+
     @app.get("/v1/meta/channels")
     async def meta_channels(
         request: Request,
@@ -128,15 +197,95 @@ def create_app(settings: AppSettings) -> Any:
     ) -> dict[str, Any]:
         return {"tags": request.app.state.storage.list_tags(channel_id=channel_id, limit=limit)}
 
+    @app.get("/v1/sync/config")
+    async def sync_config_get(_principal: Any = auth_dep) -> dict[str, Any]:
+        return _current_sync_config()
+
+    @app.put("/v1/sync/config")
+    async def sync_config_put(
+        payload: dict[str, Any],
+        request: Request,
+        _principal: Any = auth_dep,
+    ) -> dict[str, Any]:
+        if not hasattr(request.app.state.personal, "save_sync_config"):
+            raise HTTPException(
+                status_code=status.HTTP_501_NOT_IMPLEMENTED,
+                detail="Runtime sync_config persistence is not supported on this storage adapter",
+            )
+        tok_ok = bool(os.environ.get(settings.source.bot_token_env, "").strip())
+        return request.app.state.personal.save_sync_config(
+            payload, defaults=_sync_defaults(), token_configured=tok_ok
+        )
+
+    @app.get("/v1/archive/summary")
+    async def archive_summary(request: Request, _principal: Any = auth_dep) -> dict[str, int]:
+        if request.app.state.archive is None:
+            return {"threads": 0, "cards": 0, "card_versions": 0, "reviews": 0, "shortlist": 0, "pins": 0}
+        return request.app.state.archive.api_summary()
+
+    @app.get("/v1/cards")
+    async def archive_cards(
+        request: Request,
+        status_filter: str | None = Query(default=None, alias="status"),
+        q: str | None = Query(default=None),
+        limit: int = Query(default=100, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
+        _principal: Any = auth_dep,
+    ) -> dict[str, Any]:
+        if request.app.state.archive is None:
+            return {"items": [], "total": 0, "limit": limit, "offset": offset}
+        return request.app.state.archive.list_cards(status=status_filter, q=q, limit=limit, offset=offset)
+
+    @app.get("/v1/reviews")
+    async def archive_reviews(
+        request: Request,
+        lane: str | None = Query(default=None),
+        verdict: str | None = Query(default=None),
+        limit: int = Query(default=100, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
+        _principal: Any = auth_dep,
+    ) -> dict[str, Any]:
+        if request.app.state.archive is None:
+            return {"items": [], "total": 0, "limit": limit, "offset": offset}
+        return request.app.state.archive.list_reviews(lane=lane, verdict=verdict, limit=limit, offset=offset)
+
+    @app.get("/v1/shortlist")
+    async def archive_shortlist(
+        request: Request,
+        lane: str | None = Query(default=None),
+        limit: int = Query(default=100, ge=1, le=500),
+        offset: int = Query(default=0, ge=0),
+        _principal: Any = auth_dep,
+    ) -> dict[str, Any]:
+        if request.app.state.archive is None:
+            return {"items": [], "total": 0, "limit": limit, "offset": offset}
+        return request.app.state.archive.list_shortlist(lane=lane, limit=limit, offset=offset)
+
+    @app.get("/v1/threads/{thread_id}/archive")
+    async def thread_archive(
+        thread_id: str,
+        request: Request,
+        _principal: Any = auth_dep,
+    ) -> dict[str, Any]:
+        if request.app.state.archive is None:
+            return {"thread_id": thread_id, "card": None, "card_versions": [], "review": None, "shortlist": [], "pins": []}
+        return request.app.state.archive.get_thread_archive(thread_id)
+
     @app.post("/v1/search")
     async def search(
         query: SearchQuery,
         request: Request,
         _principal: Any = auth_dep,
     ) -> dict[str, Any]:
+        cfg = _current_sync_config()
+        s = cfg.get("settings") or {}
         result = request.app.state.search.search(
             query,
             channel_mappings=request.app.state.settings.channel_mappings or None,
+            exploration_factor=float(s.get("ucb_exploration_factor", settings.ranking.ucb_exploration_factor)),
+            strength_weight=float(s.get("ucb_strength_weight", settings.ranking.ucb_strength_weight)),
+            ucb_pool_size=int(s.get("ucb_pool_size", settings.ranking.ucb_pool_size)),
+            available_tags_limit=int(s.get("available_tags_limit", settings.ranking.available_tags_limit)),
         )
         return result.model_dump()
 
@@ -157,9 +306,13 @@ def create_app(settings: AppSettings) -> Any:
         request: Request,
         _principal: Any = auth_dep,
     ) -> dict[str, Any]:
+        cfg = _current_sync_config()
+        s = cfg.get("settings") or {}
+        batch_limit = int(s.get("refresh_batch_limit", settings.media.refresh_batch_limit))
+        request.app.state.refresher.cooldown_s = int(s.get("refresh_cooldown_s", settings.media.refresh_cooldown_s))
         ids = [str(item.get("thread_id")) for item in (payload.get("items") or []) if item.get("thread_id")]
         results = await asyncio.gather(
-            *(request.app.state.refresher.refresh_one(tid, request.app.state.storage) for tid in ids[:20])
+            *(request.app.state.refresher.refresh_one(tid, request.app.state.storage) for tid in ids[:batch_limit])
         )
         return {"results": [r.model_dump() for r in results]}
 
