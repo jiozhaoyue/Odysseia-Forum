@@ -51,6 +51,12 @@
               <div class="truncate">上次同步：{{ meta.last_run_at || '暂无记录' }}</div>
               <div class="truncate">下次窗口：{{ meta.next_run_text || '待触发' }}</div>
             </div>
+            <div v-if="meta.progress" class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-gray-300 pt-1">
+              <div class="px-2 py-1 rounded bg-black/20">白名单 {{ meta.progress.total_channels }} 频道</div>
+              <div class="px-2 py-1 rounded bg-black/20">已巡检 {{ meta.progress.discovered_channels }}</div>
+              <div class="px-2 py-1 rounded bg-black/20">回溯中 {{ meta.progress.backfilling_channels }}</div>
+              <div class="px-2 py-1 rounded bg-black/20">已完成 {{ meta.progress.reconciled_channels }}</div>
+            </div>
             <div v-if="lastResultText" class="text-[11px] text-gray-300 break-words">
               {{ lastResultText }}
             </div>
@@ -244,6 +250,7 @@ const meta = reactive({
   last_run_at: null,
   next_run_text: '',
   last_result: {},
+  progress: null,
 })
 
 const form = reactive({
@@ -284,8 +291,11 @@ const lastResultText = computed(() => {
   const r = meta.last_result || {}
   if (!Object.keys(r).length) return ''
   if (r.skipped) return `上次状态：已跳过（${r.reason || ''}）`
-  const errs = Array.isArray(r.errors) ? r.errors.length : 0
-  return `上次结果：活跃 ${r.active_synced ?? 0} 条 · 归档 ${r.archived_synced ?? 0} 条 · 轮转 ${(r.channels_checked || []).length} 频道${r.rate_limited ? ' · 触发限流退避' : ''}${errs ? ` · 异常 ${errs}` : ''}`
+  const errs = Array.isArray(r.errors) ? r.errors : []
+  const errSummary = errs.length
+    ? ` · 异常 ${errs.length}（${errs.slice(0, 2).map((e) => `${e.scope}:${e.status || e.error || 'err'}`).join(', ')}）`
+    : ''
+  return `上次结果：活跃 ${r.active_synced ?? 0} 条 · 归档 ${r.archived_synced ?? 0} 条 · 轮转 ${(r.channels_checked || []).length} 频道${r.rate_limited ? ' · 触发限流退避' : ''}${errSummary}`
 })
 
 function applyConfig(cfg) {
@@ -308,6 +318,7 @@ function applyConfig(cfg) {
   meta.token_configured = Boolean(cfg.token_configured)
   meta.last_run_at = cfg.last_run_at || null
   meta.last_result = cfg.last_result || {}
+  meta.progress = cfg.progress || null
   meta.next_run_text = cfg.next_run_after_ms
     ? new Date(Number(cfg.next_run_after_ms)).toLocaleString()
     : '就绪（下次唤醒即执行）'

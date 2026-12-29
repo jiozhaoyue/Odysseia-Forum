@@ -11,7 +11,7 @@
             <AppIcon name="settings" size-class="w-4 h-4 text-discord-primary" />
             <h3 class="text-white font-bold text-base">搜索偏好设置</h3>
           </div>
-          <button class="text-discord-muted hover:text-white" @click="store.prefsModalVisible = false"><AppIcon name="close" /></button>
+          <button class="text-discord-muted hover:text-white p-1" aria-label="关闭" @click="store.prefsModalVisible = false"><AppIcon name="close" /></button>
         </div>
 
         <form class="p-5 space-y-4 max-h-[65vh] overflow-y-auto custom-scrollbar text-xs" @submit.prevent="save">

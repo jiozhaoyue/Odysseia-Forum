@@ -1,10 +1,10 @@
 # Odysseia-Forum 生产上线与交接清单
 
-- **交接时间**：2026-12-29 13:07（Asia/Taipei）
+- **交接时间**：2026-12-29 13:20（Asia/Taipei）
 - **仓库路径**：`/home/jiozhaoyue/Repo/Github-repo/jiozhaoyue-fork/Odysseia-Forum`
 - **唯一主分支**：`main`（提交并推送至 `origin/main`）
-- **生产域名**：`https://odysseia-indexer.zhaoyuecst.us.ci`（Worker Version `0a9ad5ad-09c0-470c-baa0-9885d0abc0c3`）
-- **整体状态**：**代码、契约、D1 扩展列 migration、前端动态化与调参界面、单测与新版本 Worker 部署均已完成**；**唯一上线阻塞项是误名 Secret 清理 + 轮换 Token 并正确写入 `DISCORD_TOKEN` 后触发首轮生产同步实测**。
+- **生产域名**：`https://odysseia-indexer.zhaoyuecst.us.ci`（Worker Version `d9d5908b-05c3-4753-b18a-c317adb43aef`）
+- **整体状态**：**已全量上线并通过首轮真实 Discord → 远端 D1 同步实测**（`DISCORD_TOKEN` 已规范写入且误名 Secret 已删除；修复 User Token 调 `/guilds/{gid}/threads/active` 必报 `403 code 20002` 的真 Bug 并接入 `/channels/{cid}/threads/search` + `first_messages` + `authors` + `last_message_id` Snowflake 活跃时间 + 频道标签字典一次性补齐；远端 D1 `threads` `658→741`、`authors` `468→536`、`thread_fts` `741`、`errors: []`）。
 
 ---
 
@@ -41,38 +41,42 @@
 
 ---
 
-## 二、验证记录
+## 二、本轮补充修复与上线验证记录（2026-12-29 13:20）
 
-- `just check-edge`：`node --check edge/cf_worker/src/*.js` + `node --test tests/unit/test_edge_worker.mjs` → **6 passed, 0 failed**。
-- `just lint`：`ruff check` → **All checks passed**。
-- `just test`：`pytest -v` → **35 passed, 1 skipped**（仅 live Postgres 按环境跳过）。
-- `just web-build`：`vite build` → **built in 1.57s**。
-- 无头 CDP 多视口 UI 审计（`tests/ui_audit/cdp_audit.mjs`）：`totalChecks: 14, failures: 0, httpErrors: 0, consoleErrors: 0, externalForbidden: 0`。
-  - 已目视核验 `desktop-1440__search.png`、`desktop-1440__detail.png`、`mobile-390__search.png`、`mobile-390__mobile-drawer.png` 均正常。
-  - **待顺手修的小点**：`desktop-1440__sync-config.png` 中因 `cdp_audit.mjs` 用 `document.querySelector('.fixed button')` 未关掉 `DataTransferModal`，导致截图里 `SyncConfigModal` 被遮挡，下轮将关闭按钮选择器改为明确关闭弹窗后重跑一次目视复核。
+### 1. Secret 清理与真实 Discord API 联调修复
+- 已写入规范 Secret `DISCORD_TOKEN` 并删除历史误名 Secret；`wrangler secret list` 仅余 `DISCORD_TOKEN:secret_text`。
+- 实测确认当前令牌为 User Token（`/users/@me` 返回 `200`, `bot=false`），而 `/guilds/{gid}/threads/active` 对 User Token 恒返回 `403 code 20002`（「只有机器人可以使用此端点」）。
+- 已修复 `edge/cf_worker/src/sync.js` 与 `src/ody_adapters/source/discord_rest.py` + `src/ody_runtime/roles/discover.py`：
+  - User Token 模式（及 Bot 模式遇 `403/20002` 时）自动走 `/channels/{cid}/threads/search?archived=false&sort_by=last_message_time&sort_order=desc&limit=...`，零 403 报错。
+  - 直接复用响应内 `first_messages`（零额外请求）补齐 `first_message_content`、`first_message_excerpt`、`reaction_count` 与 `authors`（含 `display_name`/`avatar_url`）；仅在缺失 `first_message` 且显式开启 `fetch_starter_message` 时单查首楼并透传 `429 Retry-After`。
+  - `last_active_at` 改为按 `last_message_id` Snowflake 与 `archive_timestamp`/`created_at` 取真实最大值（`Date.parse` 比较，兼容 `+00:00` 与 `Z`）。
+  - `reply_count` 取 `MAX(message_count, total_message_sent)`。
+  - 频道缺少 `name` 或 `available_tags` 时一次性补齐 `/channels/{cid}` 标签字典，避免落入裸 tag ID。
+  - `GET /v1/sync/config` 新增 `progress` 汇总并在 `SyncConfigModal.vue` 展示（白名单/已巡检/回溯中/已完成）及错误摘要。
+- 修正 `PreferencesModal.vue`、`DataTransferModal.vue` `aria-label="关闭"` 与 `tests/ui_audit/cdp_audit.mjs` 关窗选择器及 Chrome 退出竞态。
+
+### 2. 验证结果
+- `just check-edge`：**8 passed, 0 failed**。
+- `just lint`：**All checks passed**。
+- `just test`：**35 passed, 1 skipped**（仅 live Postgres 按环境跳过）。
+- `just web-build`：**built in 1.92s**。
+- Worker 部署：`d9d5908b-05c3-4753-b18a-c317adb43aef`，绑定 `odysseia-indexer.zhaoyuecst.us.ci`（CF Access fail-closed 实测重定向登录页）与 `*/30 * * * *` Cron。
+- 真实 Discord → 远端 D1 首轮同步实测：`active_synced=50`、`archived_synced=50`、`channels_checked=["1134717476505137215","1134822069222264874"]`、`errors=[]`、`rate_limited=false`、`next_run_in_minutes=385`；`threads` `658→741`（excerpt/reactions 741/741）、`authors` `468→536`、`thread_fts=741`。
+- 无头 CDP 多视口 UI 审计：`totalChecks: 14, failures: 0, httpErrors: 0, consoleErrors: 0, externalForbidden: 0`；已目视核验 `desktop-1440__sync-config.png`、`desktop-1440__search.png`、`desktop-1440__detail.png`、`desktop-1440__preferences.png`、`desktop-1440__data-transfer.png`、`mobile-390__search.png`、`mobile-390__mobile-drawer.png` 均无遮挡、无裁切、无重叠。
 
 ---
 
-## 三、待办事项（按上线阻塞优先级）
+## 三、后续待办（均非阻塞）
 
-### [P0 · 唯一上线阻塞] 1. 误名 Secret 紧急清理、轮换 Token 并写入 `DISCORD_TOKEN`
-- **实测异常**：最新 `wrangler secret list` 显示不存在名为 `DISCORD_TOKEN` 的 Secret，但存在 1 个**把 Token 本体误填作 Secret 名称**的条目（`type: secret_text`，不在本文件中记录明文）。
-- **处置步骤**（交由用户在终端执行）：
-  1. **立即轮换该 Token**（User Token 改一次 Discord 密码或登出重登即可失效；Bot Token 去 Developer Portal 点 Reset Token）。
-  2. **删除误名 Secret**：`cd /home/jiozhaoyue/Repo/Github-repo/jiozhaoyue-fork/Odysseia-Forum/edge/cf_worker; and npx wrangler secret delete <误填的 Secret 名称>`。
-  3. **正确写入新 Token**（先输变量名 `DISCORD_TOKEN`，看到 `? Enter a secret value:` 后再粘新 Token）：
-     ```fish
-     npx wrangler secret put DISCORD_TOKEN
-     ```
-  4. **验收**：`npx wrangler secret list` 仅显示 `"name": "DISCORD_TOKEN"`。
-  5. 浏览器登录 `https://odysseia-indexer.zhaoyuecst.us.ci`（Cloudflare Access 放行 `jiozhaoyue@proton.me`），点侧边栏「同步与系统」→「立即同步一次」（或 `POST /v1/sync/trigger?force=1`），核验 `GET /v1/health` 中 `thread_count` 从基线 `658` 增长、`sync_config.next_run_after_ms` 推进 `[180, 420]` 分钟、`channels.archive_before_ts` 轮转推进、无持续 `401`/`429`。
+### [P0 · 安全建议] 1. 轮换已在会话中明文出现过的 Discord Token
+- 本轮已加密写入 Cloudflare Secret 并清除误名项，未写入 Git；因该 Token 曾在聊天明文出现且曾误填为 Secret 名，建议后续方便时在 Discord 改密/重置并重新执行 `npx wrangler secret put DISCORD_TOKEN`。
 
 ### [P1 · 可选] 2. 远端 D1 12 个已剔除频道的 49 条旧帖软删除
-- 当前 2 服 / 16 频道白名单已在远端 D1 `sync_config` 生效（共 658 条，其中剔除的 12 频道旧帖占 49 条，当前仍 `is_deleted=0`）。如需在搜索结果隐藏，可执行：
+- 当前 2 服 / 16 频道白名单已在远端 D1 `sync_config` 生效（其中剔除的 12 频道旧帖占 49 条，当前仍 `is_deleted=0`）。如需在搜索结果隐藏，可执行：
   ```bash
   cd /home/jiozhaoyue/Repo/Github-repo/jiozhaoyue-fork/Odysseia-Forum/edge/cf_worker
   npx wrangler d1 execute odysseia-index --remote --command "UPDATE threads SET is_deleted = 1 WHERE channel_id IN ('1399019985460002958','1454734364679209042','1381148770351452170','1374594860316885054','1374491950161330277','1478612181791805532','1478602759824605184','1478601598988058784','1478601323007184977','1478612260929802352','1475904480255021086','1512412299460214896');"
   ```
 
-### [P2 · 小项收尾] 3. 修正 `cdp_audit.mjs` 关闭弹窗选择器并目视复核 `sync-config` 截图
+### [P2 · 后续观察] 3. 观察下一个到期窗口（`2026-12-29T11:43:50Z` 后首个 `*/30` Cron）由 Cloudflare Worker 出口 IP 实跑结果（如遇 CF 共享出口 403/1015，可在「同步与系统」切 `api_base` 至自建出口代理）。
 ### [P2 · 仓外遗留] 4. `cross-ops-repo` 本地变更待按需提交推送（未在本轮触碰）

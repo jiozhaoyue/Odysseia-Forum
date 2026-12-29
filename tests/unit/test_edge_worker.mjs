@@ -9,16 +9,20 @@ import {
 } from "../../edge/cf_worker/src/helpers.js";
 import {
   buildAuthHeader,
+  buildDiscordAvatarUrl,
   buildSyncPatch,
+  computeSyncProgress,
   normalizeSyncConfigRow,
   runScheduledIndexSync,
   selectRotatingChannels,
+  snowflakeToIso,
 } from "../../edge/cf_worker/src/sync.js";
 import worker from "../../edge/cf_worker/src/index.js";
 
 function createMockDb({ cards = [], threads = [], channels = [], syncRow = null, omitSettingsCol = false } = {}) {
   const state = {
     cards: [...cards],
+    authors: new Map(),
     threads: new Map(threads.map((t) => [String(t.thread_id), { ...t }])),
     threadTags: new Map(),
     channels: new Map(channels.map((c) => [String(c.channel_id), { ...c }])),
@@ -69,7 +73,7 @@ function createMockDb({ cards = [], threads = [], channels = [], syncRow = null,
         if (s.startsWith("SELECT * FROM sync_config")) {
           return { results: [state.syncConfig] };
         }
-        if (s.includes("FROM channels ORDER BY")) {
+        if (s.includes("FROM channels ORDER BY") || s === "SELECT channel_id, archive_before_ts, last_discovered_at, last_reconciled_at FROM channels") {
           return { results: [...state.channels.values()] };
         }
         if (s.startsWith("SELECT COUNT(*) AS cnt FROM cards")) {
@@ -159,6 +163,18 @@ function createMockDb({ cards = [], threads = [], channels = [], syncRow = null,
             last_result_json: binds[2],
             updated_at: binds[3],
           });
+        } else if (s.startsWith("INSERT INTO authors")) {
+          const aid = String(binds[0]);
+          const prev = state.authors.get(aid) || {};
+          state.authors.set(aid, {
+            ...prev,
+            author_id: aid,
+            name: binds[1] || prev.name || "",
+            global_name: binds[2] ?? prev.global_name ?? null,
+            display_name: binds[3] || prev.display_name || "",
+            avatar_url: binds[4] ?? prev.avatar_url ?? null,
+            fetched_at: binds[5],
+          });
         } else if (s.startsWith("INSERT INTO threads")) {
           const tid = String(binds[0]);
           const prev = state.threads.get(tid) || {};
@@ -169,17 +185,18 @@ function createMockDb({ cards = [], threads = [], channels = [], syncRow = null,
             channel_id: binds[2],
             author_id: binds[3],
             title: binds[4],
-            first_message_excerpt: binds[5],
-            created_at: prev.created_at || binds[6],
-            last_active_at: binds[7] || prev.last_active_at,
-            archived_at: binds[8] || prev.archived_at,
-            is_archived: binds[9],
-            reaction_count: Math.max(prev.reaction_count || 0, binds[10]),
-            reply_count: Math.max(prev.reply_count || 0, binds[11]),
-            thumbnail_urls_json: binds[12],
-            title_tokens: binds[13],
-            excerpt_tokens: binds[14],
-            updated_at: binds[15],
+            first_message_content: prev.first_message_content || binds[5],
+            first_message_excerpt: binds[6] || prev.first_message_excerpt,
+            created_at: prev.created_at || binds[7],
+            last_active_at: binds[8] || prev.last_active_at,
+            archived_at: binds[9] || prev.archived_at,
+            is_archived: binds[10],
+            reaction_count: Math.max(prev.reaction_count || 0, binds[11]),
+            reply_count: Math.max(prev.reply_count || 0, binds[12]),
+            thumbnail_urls_json: binds[13],
+            title_tokens: binds[14],
+            excerpt_tokens: binds[15],
+            updated_at: binds[16],
             is_deleted: 0,
           });
         } else if (s.startsWith("DELETE FROM thread_tags WHERE thread_id = ?")) {
@@ -189,7 +206,17 @@ function createMockDb({ cards = [], threads = [], channels = [], syncRow = null,
           const list = state.threadTags.get(tid) || [];
           list.push({ tag_id: String(binds[1]), tag_name: String(binds[2]) });
           state.threadTags.set(tid, list);
-        } else if (s.startsWith("INSERT INTO channels")) {
+        } else if (s.startsWith("INSERT INTO channels (channel_id, guild_id, name,")) {
+          const cid = String(binds[0]);
+          const prev = state.channels.get(cid) || {};
+          state.channels.set(cid, {
+            ...prev,
+            channel_id: cid,
+            guild_id: binds[1] || prev.guild_id || "",
+            name: binds[2] || prev.name || "",
+            available_tags_json: binds[3] || prev.available_tags_json || "[]",
+          });
+        } else if (s.startsWith("INSERT INTO channels (channel_id, guild_id, archive_before_ts")) {
           const cid = String(binds[0]);
           const prev = state.channels.get(cid) || {};
           state.channels.set(cid, {
@@ -199,6 +226,15 @@ function createMockDb({ cards = [], threads = [], channels = [], syncRow = null,
             archive_before_ts: binds[2],
             last_discovered_at: binds[3],
             last_reconciled_at: binds[4] === 0 ? binds[5] : prev.last_reconciled_at || null,
+          });
+        } else if (s.startsWith("INSERT INTO channels (channel_id, guild_id, last_discovered_at")) {
+          const cid = String(binds[0]);
+          const prev = state.channels.get(cid) || {};
+          state.channels.set(cid, {
+            ...prev,
+            channel_id: cid,
+            guild_id: binds[1],
+            last_discovered_at: binds[2],
           });
         } else if (s.startsWith("INSERT INTO user_search_preferences")) {
           const key = `${binds[0]}:${binds[1]}`;
@@ -303,13 +339,14 @@ test("selectRotatingChannels rotates fairly across all 16 channels", () => {
   assert.deepEqual(picked, ["c02", "c03"]);
 });
 
-test("runScheduledIndexSync constructs valid Discord URLs, syncs tags, and backs off on 429", async () => {
+test("runScheduledIndexSync uses threads/search + first_messages + authors for User Token, and backs off on 429", async () => {
   const calls = [];
   const db = createMockDb({
     channels: [
       {
         channel_id: "ch1",
         guild_id: "g1",
+        name: "频道一",
         available_tags_json: JSON.stringify([{ tag_id: "t1", name: "世界书" }]),
         archive_before_ts: "2026-12-01T00:00:00.000Z",
         last_discovered_at: "2026-12-28T00:00:00.000Z",
@@ -318,6 +355,7 @@ test("runScheduledIndexSync constructs valid Discord URLs, syncs tags, and backs
       {
         channel_id: "ch2",
         guild_id: "g1",
+        name: "",
         available_tags_json: "[]",
         archive_before_ts: null,
         last_discovered_at: "",
@@ -350,19 +388,36 @@ test("runScheduledIndexSync constructs valid Discord URLs, syncs tags, and backs
     force: true,
     fetchImpl: async (url, opts) => {
       calls.push({ url, auth: opts.headers.Authorization });
-      if (url.includes("/guilds/g1/threads/active")) {
+      if (url === "https://discord.com/api/v10/channels/ch2") {
+        return new Response(
+          JSON.stringify({ id: "ch2", guild_id: "g1", name: "频道二", available_tags: [{ id: "t2", name: "预设" }] }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/channels/ch2/threads/search?archived=false")) {
         return new Response(
           JSON.stringify({
             threads: [
               {
                 id: "th1",
                 guild_id: "g1",
-                parent_id: "ch1",
+                parent_id: "ch2",
                 owner_id: "u1",
                 name: "测试活跃帖",
                 message_count: 5,
-                applied_tags: ["t1"],
+                total_message_sent: 12,
+                last_message_id: "1587337516476924058",
+                applied_tags: ["t2"],
                 thread_metadata: { create_timestamp: "2026-12-20T00:00:00Z", archived: false },
+              },
+            ],
+            first_messages: [
+              {
+                id: "th1",
+                channel_id: "th1",
+                content: "首楼摘要正文测试",
+                author: { id: "u1", username: "alice", global_name: "爱丽丝", avatar: "abc123" },
+                reactions: [{ count: 42 }],
               },
             ],
           }),
@@ -376,20 +431,31 @@ test("runScheduledIndexSync constructs valid Discord URLs, syncs tags, and backs
     },
   });
 
-  assert.equal(calls[0].url, "https://discord.com/api/v10/guilds/g1/threads/active");
+  // Never calls bot-only /guilds/{gid}/threads/active for User Token!
+  assert.equal(calls.some((c) => c.url.includes("/threads/active")), false);
+  assert.equal(calls[0].url, "https://discord.com/api/v10/channels/ch2");
   assert.equal(calls[0].auth, "secret-user-tok");
-  assert.equal(calls[1].url, "https://discord.com/api/v10/channels/ch2/threads/archived/public?limit=15");
+  assert.equal(
+    calls[1].url,
+    "https://discord.com/api/v10/channels/ch2/threads/search?archived=false&sort_by=last_message_time&sort_order=desc&limit=15",
+  );
+  assert.equal(calls[2].url, "https://discord.com/api/v10/channels/ch2/threads/archived/public?limit=15");
   assert.equal(res.active_synced, 1);
   assert.deepEqual(res.channels_checked, ["ch2"]);
-  assert.equal(db.state.threadTags.get("th1")[0].tag_name, "世界书");
+  assert.equal(db.state.threadTags.get("th1")[0].tag_name, "预设");
+  assert.equal(db.state.threads.get("th1").first_message_excerpt, "首楼摘要正文测试");
+  assert.equal(db.state.threads.get("th1").reaction_count, 42);
+  assert.equal(db.state.threads.get("th1").reply_count, 12);
+  assert.equal(db.state.authors.get("u1").display_name, "爱丽丝");
+  assert.equal(db.state.threads.get("th1").last_active_at, snowflakeToIso("1587337516476924058"));
 
-  // Second run rotates to ch1 with &before= cursor, and tests 429 Retry-After backoff
+  // Second run rotates to ch1 with &before= cursor, skips /channels/ch1 (already hydrated), and backs off on 429
   const beforeCalls = calls.length;
   const res429 = await runScheduledIndexSync(env, {
     force: true,
     fetchImpl: async (url) => {
       calls.push({ url });
-      if (url.includes("/threads/active")) return new Response(JSON.stringify({ threads: [] }), { status: 200 });
+      if (url.includes("/threads/search")) return new Response(JSON.stringify({ threads: [] }), { status: 200 });
       return new Response(JSON.stringify({ retry_after: 1800 }), {
         status: 429,
         headers: { "Retry-After": "1800" },
@@ -403,6 +469,82 @@ test("runScheduledIndexSync constructs valid Discord URLs, syncs tags, and backs
   assert.equal(res429.rate_limited, true);
   assert.equal(res429.retry_after_s, 1800);
   assert.ok(res429.next_run_in_minutes >= 30);
+});
+
+test("Bot token uses /guilds/{gid}/threads/active and falls back on 403 code 20002", async () => {
+  const calls = [];
+  const db = createMockDb({
+    channels: [
+      {
+        channel_id: "ch1",
+        guild_id: "g1",
+        name: "C1",
+        available_tags_json: JSON.stringify([{ tag_id: "t1", name: "T1" }]),
+        archive_before_ts: null,
+        last_discovered_at: "",
+        last_reconciled_at: null,
+      },
+    ],
+    syncRow: {
+      id: 1,
+      enabled: 1,
+      auth_prefix: "Bot",
+      guild_ids_json: JSON.stringify(["g1"]),
+      channel_ids_json: JSON.stringify(["ch1"]),
+      min_interval_minutes: 10,
+      max_interval_minutes: 10,
+      channels_per_run: 1,
+      threads_per_channel: 10,
+      include_active_threads: 1,
+      backfill_archived: 0,
+      sync_images: 0,
+      next_run_after_ms: 0,
+      last_run_at: null,
+      last_result_json: "{}",
+      settings_json: "{}",
+      updated_at: "",
+    },
+  });
+
+  const res = await runScheduledIndexSync({ DB: db, DISCORD_TOKEN: "bot-tok" }, {
+    force: true,
+    fetchImpl: async (url, opts) => {
+      calls.push({ url, auth: opts.headers.Authorization });
+      if (url.includes("/guilds/g1/threads/active")) {
+        return new Response(JSON.stringify({ code: 20002, message: "bots only" }), { status: 403 });
+      }
+      if (url.includes("/channels/ch1/threads/search")) {
+        return new Response(JSON.stringify({ threads: [] }), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+  assert.equal(calls[0].auth, "Bot bot-tok");
+  assert.equal(calls[0].url, "https://discord.com/api/v10/guilds/g1/threads/active");
+  assert.ok(calls[1].url.includes("/channels/ch1/threads/search?archived=false"));
+  assert.equal(res.errors.length, 0);
+});
+
+test("snowflakeToIso, buildDiscordAvatarUrl, and computeSyncProgress return exact values", () => {
+  assert.equal(snowflakeToIso("1587337516476924058").startsWith("2026-12-29T"), true);
+  assert.equal(snowflakeToIso("invalid"), null);
+  assert.equal(
+    buildDiscordAvatarUrl({ id: "123", avatar: "a_hash" }),
+    "https://cdn.discordapp.com/avatars/123/a_hash.gif?size=128",
+  );
+  assert.deepEqual(
+    computeSyncProgress(["c1", "c2", "c3"], [
+      { channel_id: "c1", last_discovered_at: "t1", archive_before_ts: null, last_reconciled_at: "t1" },
+      { channel_id: "c2", last_discovered_at: "t2", archive_before_ts: "2026-01-01", last_reconciled_at: null },
+    ]),
+    {
+      total_channels: 3,
+      discovered_channels: 2,
+      reconciled_channels: 1,
+      backfilling_channels: 1,
+      pending_channels: 1,
+    },
+  );
 });
 
 test("Worker API enforces fail-closed auth, fixes /v1/cards?q, chunks >100 export, and preserves all 18 prefs columns", async () => {

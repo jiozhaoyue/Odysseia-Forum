@@ -145,10 +145,59 @@ export function buildSyncPatch(cur, body = {}, env = {}) {
   };
 }
 
+export function snowflakeToIso(idStr) {
+  const clean = String(idStr || "").trim();
+  if (!/^\d{15,22}$/.test(clean)) return null;
+  try {
+    const ms = Number((BigInt(clean) >> 22n) + 1420070400000n);
+    if (!Number.isFinite(ms) || ms < 1420070400000 || ms > Date.now() + 86400000) return null;
+    return new Date(ms).toISOString();
+  } catch {
+    return null;
+  }
+}
+
+export function buildDiscordAvatarUrl(authorObj) {
+  const uid = String(authorObj?.id || "").trim();
+  const hash = String(authorObj?.avatar || "").trim();
+  if (!uid || !hash) return null;
+  const ext = hash.startsWith("a_") ? "gif" : "png";
+  return `https://cdn.discordapp.com/avatars/${uid}/${hash}.${ext}?size=128`;
+}
+
+export function computeSyncProgress(channelIds, dbChannels) {
+  const byId = new Map((dbChannels || []).map((r) => [String(r.channel_id), r]));
+  const ids = (channelIds && channelIds.length)
+    ? [...new Set(channelIds.map(String).filter(Boolean))]
+    : [...byId.keys()];
+  let discovered = 0;
+  let reconciled = 0;
+  let backfilling = 0;
+  for (const cid of ids) {
+    const ch = byId.get(cid);
+    if (!ch) continue;
+    if (ch.last_discovered_at) discovered += 1;
+    if (ch.archive_before_ts) backfilling += 1;
+    else if (ch.last_reconciled_at) reconciled += 1;
+  }
+  return {
+    total_channels: ids.length,
+    discovered_channels: discovered,
+    reconciled_channels: reconciled,
+    backfilling_channels: backfilling,
+    pending_channels: Math.max(0, ids.length - discovered),
+  };
+}
+
 export async function loadSyncConfig(env) {
   await env.DB.prepare("INSERT OR IGNORE INTO sync_config (id) VALUES (1)").run().catch(() => {});
   const row = await env.DB.prepare("SELECT * FROM sync_config WHERE id = 1").first().catch(() => null);
-  return normalizeSyncConfigRow(row, env);
+  const cfg = normalizeSyncConfigRow(row, env);
+  const chRes = await env.DB.prepare(
+    "SELECT channel_id, archive_before_ts, last_discovered_at, last_reconciled_at FROM channels",
+  ).all().catch(() => ({ results: [] }));
+  cfg.progress = computeSyncProgress(cfg.channel_ids, chRes?.results || []);
+  return cfg;
 }
 
 export async function saveSyncConfig(env, body) {
@@ -282,6 +331,35 @@ async function parseRetryAfterMs(resp, fallbackMs) {
   return Number.isFinite(sec) && sec > 0 ? Math.ceil(sec * 1000) : fallbackMs;
 }
 
+async function upsertAuthorFromDiscord(env, authorObj, nowStr) {
+  const aid = String(authorObj?.id || "").trim();
+  if (!aid) return;
+  const username = String(authorObj?.username || authorObj?.name || "").trim();
+  const globalName = authorObj?.global_name ? String(authorObj.global_name).trim() : null;
+  const displayName = globalName || username || "";
+  const avatarUrl = buildDiscordAvatarUrl(authorObj);
+  await env.DB.prepare(
+    `INSERT INTO authors (author_id, name, global_name, display_name, avatar_url, is_negative_cached, fetched_at)
+     VALUES (?, ?, ?, ?, ?, 0, ?)
+     ON CONFLICT(author_id) DO UPDATE SET
+       name = CASE WHEN excluded.name != '' THEN excluded.name ELSE authors.name END,
+       global_name = COALESCE(excluded.global_name, authors.global_name),
+       display_name = CASE WHEN excluded.display_name != '' THEN excluded.display_name ELSE authors.display_name END,
+       avatar_url = COALESCE(excluded.avatar_url, authors.avatar_url),
+       fetched_at = excluded.fetched_at`,
+  ).bind(aid, username, globalName, displayName, avatarUrl, nowStr).run().catch(() => {});
+}
+
+function indexFirstMessages(data) {
+  const map = new Map();
+  for (const msg of data?.first_messages || []) {
+    if (!msg || typeof msg !== "object") continue;
+    const key = String(msg.channel_id || msg.id || "").trim();
+    if (key) map.set(key, msg);
+  }
+  return map;
+}
+
 export async function upsertThreadFromDiscord(
   env,
   th,
@@ -292,21 +370,32 @@ export async function upsertThreadFromDiscord(
   options = {},
 ) {
   const tid = String(th?.id || "");
-  if (!tid) return false;
+  if (!tid) return { ok: false, rateLimited: false, retryAfterMs: 0 };
   const cid = String(th.parent_id || fallbackChannelId || "");
   const gid = String(th.guild_id || fallbackGuildId || "");
   const title = String(th.name || "");
   const titleTokens = tokenizeQuery(title).join(" ");
-  const createdAt = th.thread_metadata?.create_timestamp || null;
+  const createdAt = th.thread_metadata?.create_timestamp || snowflakeToIso(tid) || null;
   const archivedAt = th.thread_metadata?.archived ? (th.thread_metadata?.archive_timestamp || null) : null;
-  const lastActiveAt = th.thread_metadata?.archive_timestamp || createdAt || null;
+  const lastMsgIso = snowflakeToIso(th.last_message_id);
+  const candidates = [lastMsgIso, th.thread_metadata?.archive_timestamp, createdAt]
+    .filter(Boolean)
+    .map((ts) => ({ ts: String(ts), ms: Date.parse(String(ts)) }))
+    .filter((x) => Number.isFinite(x.ms));
+  const lastActiveAt = candidates.length
+    ? new Date(Math.max(...candidates.map((x) => x.ms))).toISOString()
+    : null;
   const isArchived = th.thread_metadata?.archived ? 1 : 0;
-  const replyCount = Number(th.message_count ?? th.total_message_sent ?? 0);
+  const replyCount = Math.max(
+    Number(th.message_count ?? 0),
+    Number(th.total_message_sent ?? 0),
+  );
 
-  let excerpt = "";
-  let reactionCount = 0;
-  let thumbsJson = "[]";
-  if (options.fetchStarterMessage && options.headers && options.fetchImpl) {
+  let starterMsg = options.firstMessage || null;
+  let rateLimited = false;
+  let retryAfterMs = 0;
+
+  if (!starterMsg && options.fetchStarterMessage && options.headers && options.fetchImpl) {
     try {
       const msgResp = await fetchWithTimeout(
         options.fetchImpl,
@@ -314,33 +403,51 @@ export async function upsertThreadFromDiscord(
         { headers: options.headers },
         options.timeoutMs,
       );
-      if (msgResp.ok) {
-        const msg = await msgResp.json();
-        excerpt = String(msg?.content || "").slice(0, 1200);
-        const reactions = Array.isArray(msg?.reactions) ? msg.reactions : [];
-        reactionCount = reactions.reduce((m, r) => Math.max(m, Number(r?.count || 0)), 0);
-        if (options.syncImages) {
-          thumbsJson = JSON.stringify(extractStarterMediaUrls(msg));
-        }
+      if (msgResp.status === 429) {
+        rateLimited = true;
+        retryAfterMs = await parseRetryAfterMs(msgResp, 60000);
+      } else if (msgResp.ok) {
+        starterMsg = await msgResp.json();
       }
     } catch {
       // Non-fatal: retain metadata even if starter fetch fails.
     }
   }
+
+  let fullContent = "";
+  let excerpt = "";
+  let reactionCount = 0;
+  let thumbsJson = "[]";
+  if (starterMsg) {
+    fullContent = String(starterMsg.content || "").slice(0, 4000);
+    excerpt = fullContent.slice(0, 1200);
+    const reactions = Array.isArray(starterMsg.reactions) ? starterMsg.reactions : [];
+    reactionCount = reactions.reduce((m, r) => Math.max(m, Number(r?.count || 0)), 0);
+    if (options.syncImages) {
+      thumbsJson = JSON.stringify(extractStarterMediaUrls(starterMsg));
+    }
+  }
   const excerptTokens = excerpt ? tokenizeQuery(excerpt).join(" ") : "";
+
+  const authorObj = starterMsg?.author || th?.owner?.user || null;
+  if (authorObj?.id) {
+    await upsertAuthorFromDiscord(env, authorObj, nowStr);
+  }
+  const authorId = String(th.owner_id || authorObj?.id || "");
 
   await env.DB.prepare(
     `INSERT INTO threads (
       thread_id, guild_id, channel_id, author_id, title,
-      first_message_excerpt, created_at, last_active_at, archived_at,
+      first_message_content, first_message_excerpt, created_at, last_active_at, archived_at,
       is_archived, reaction_count, reply_count, thumbnail_urls_json,
       title_tokens, excerpt_tokens, primary_source, updated_at, is_deleted
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cf_cron', ?, 0)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'cf_cron', ?, 0)
     ON CONFLICT(thread_id) DO UPDATE SET
       guild_id = CASE WHEN excluded.guild_id != '' THEN excluded.guild_id ELSE threads.guild_id END,
       channel_id = CASE WHEN excluded.channel_id != '' THEN excluded.channel_id ELSE threads.channel_id END,
       author_id = CASE WHEN threads.author_id = '' THEN excluded.author_id ELSE threads.author_id END,
       title = CASE WHEN excluded.title != '' THEN excluded.title ELSE threads.title END,
+      first_message_content = CASE WHEN excluded.first_message_content != '' AND threads.first_message_content = '' THEN excluded.first_message_content ELSE threads.first_message_content END,
       first_message_excerpt = CASE WHEN excluded.first_message_excerpt != '' THEN excluded.first_message_excerpt ELSE threads.first_message_excerpt END,
       created_at = COALESCE(threads.created_at, excluded.created_at),
       last_active_at = CASE
@@ -360,8 +467,9 @@ export async function upsertThreadFromDiscord(
     tid,
     gid,
     cid,
-    String(th.owner_id || ""),
+    authorId,
     title,
+    fullContent,
     excerpt,
     createdAt,
     lastActiveAt,
@@ -388,7 +496,7 @@ export async function upsertThreadFromDiscord(
     }
     await env.DB.batch(stmts);
   }
-  return true;
+  return { ok: true, rateLimited, retryAfterMs };
 }
 
 export async function runScheduledIndexSync(env, { force = false, fetchImpl = fetch } = {}) {
@@ -411,7 +519,7 @@ export async function runScheduledIndexSync(env, { force = false, fetchImpl = fe
   }
 
   const dbChannelsRes = await env.DB.prepare(
-    "SELECT channel_id, guild_id, available_tags_json, archive_before_ts, last_discovered_at, last_reconciled_at FROM channels ORDER BY COALESCE(last_discovered_at, '') ASC, channel_id ASC",
+    "SELECT channel_id, guild_id, name, available_tags_json, archive_before_ts, last_discovered_at, last_reconciled_at FROM channels ORDER BY COALESCE(last_discovered_at, '') ASC, channel_id ASC",
   ).all();
   const dbChannels = dbChannelsRes.results || [];
   const channelMap = new Map(dbChannels.map((r) => [String(r.channel_id), r]));
@@ -429,15 +537,17 @@ export async function runScheduledIndexSync(env, { force = false, fetchImpl = fe
   const apiBase = cfg.settings.api_base;
   const timeoutMs = cfg.settings.request_timeout_ms;
   const nowStr = new Date(nowMs).toISOString();
+  const isUserToken = !cfg.auth_prefix;
 
   let activeSynced = 0;
   let archivedSynced = 0;
   let rateLimited = false;
   let retryAfterMs = 0;
+  let needPerChannelActive = isUserToken;
   const checkedChannels = [];
   const errors = [];
   const channelFilterSet = new Set(channelIds);
-  const upsertOpts = {
+  const baseUpsertOpts = {
     fetchStarterMessage: cfg.settings.fetch_starter_message,
     syncImages: cfg.sync_images,
     headers,
@@ -446,8 +556,22 @@ export async function runScheduledIndexSync(env, { force = false, fetchImpl = fe
     fetchImpl,
   };
 
-  // 1. Recent active threads (1 API call per guild covers all active forum threads)
-  if (cfg.include_active_threads && guildIds.length) {
+  // Select channels up front so both active (User Token fallback) and archived share fair rotation.
+  const selected = channelIds.length
+    ? selectRotatingChannels(
+        channelIds,
+        dbChannels,
+        cfg.channels_per_run,
+        nowMs,
+        cfg.settings.reconcile_cooldown_hours,
+        force,
+      )
+    : [];
+
+  // 1. Recent active threads:
+  //    - Bot tokens use 1 call per guild (/guilds/{gid}/threads/active).
+  //    - User tokens get 403 code 20002 on that endpoint, so they use per-channel /threads/search below.
+  if (cfg.include_active_threads && !isUserToken && guildIds.length) {
     for (const gid of guildIds) {
       let resp;
       try {
@@ -467,82 +591,198 @@ export async function runScheduledIndexSync(env, { force = false, fetchImpl = fe
         errors.push({ scope: "active", id: gid, status: 429 });
         break;
       }
+      if (resp.status === 403) {
+        let code = 0;
+        try {
+          code = Number((await resp.clone().json())?.code || 0);
+        } catch {
+          code = 0;
+        }
+        if (code === 20002) {
+          needPerChannelActive = true;
+          break;
+        }
+        errors.push({ scope: "active", id: gid, status: 403 });
+        continue;
+      }
       if (!resp.ok) {
         errors.push({ scope: "active", id: gid, status: resp.status });
         continue;
       }
       const data = await resp.json();
       const threads = Array.isArray(data?.threads) ? data.threads : [];
+      const firstMsgMap = indexFirstMessages(data);
       for (const th of threads) {
         const pid = String(th.parent_id || "");
         if (channelFilterSet.size && pid && !channelFilterSet.has(pid)) continue;
-        if (await upsertThreadFromDiscord(env, th, pid, gid, tagLookup, nowStr, upsertOpts)) {
-          activeSynced += 1;
+        const r = await upsertThreadFromDiscord(env, th, pid, gid, tagLookup, nowStr, {
+          ...baseUpsertOpts,
+          firstMessage: firstMsgMap.get(String(th.id)) || null,
+        });
+        if (r.ok) activeSynced += 1;
+        if (r.rateLimited) {
+          rateLimited = true;
+          retryAfterMs = Math.max(retryAfterMs, r.retryAfterMs);
+          errors.push({ scope: "starter", id: String(th.id), status: 429 });
+          break;
         }
       }
+      if (rateLimited) break;
     }
   }
 
-  // 2. Fair round-robin archived backfill (walks channels.archive_before_ts cursor)
-  if (cfg.backfill_archived && !rateLimited && channelIds.length) {
-    const selected = selectRotatingChannels(
-      channelIds,
-      dbChannels,
-      cfg.channels_per_run,
-      nowMs,
-      cfg.settings.reconcile_cooldown_hours,
-      force,
-    );
+  // 2. Fair round-robin per-channel metadata refresh, User-Token active search, and archived backfill
+  if (!rateLimited && selected.length && (needPerChannelActive && cfg.include_active_threads || cfg.backfill_archived)) {
     for (const cid of selected) {
       checkedChannels.push(cid);
       const meta = channelMap.get(cid);
-      const before = meta?.archive_before_ts ? `&before=${encodeURIComponent(meta.archive_before_ts)}` : "";
-      let resp;
-      try {
-        resp = await fetchWithTimeout(
-          fetchImpl,
-          `${apiBase}/channels/${encodeURIComponent(cid)}/threads/archived/public?limit=${cfg.threads_per_channel}${before}`,
-          { headers },
-          timeoutMs,
-        );
-      } catch (err) {
-        errors.push({ scope: "archived", id: cid, error: String(err?.message || err) });
-        continue;
-      }
-      if (resp.status === 429) {
-        rateLimited = true;
-        retryAfterMs = Math.max(retryAfterMs, await parseRetryAfterMs(resp, 60000));
-        errors.push({ scope: "archived", id: cid, status: 429 });
-        break;
-      }
-      if (!resp.ok) {
-        errors.push({ scope: "archived", id: cid, status: resp.status });
-        continue;
-      }
-      const data = await resp.json();
-      const threads = Array.isArray(data?.threads) ? data.threads : [];
-      let oldestArchiveTs = meta?.archive_before_ts || null;
       const fallbackGuild = meta?.guild_id || (guildIds.length === 1 ? guildIds[0] : "");
-      for (const th of threads) {
-        if (await upsertThreadFromDiscord(env, th, cid, fallbackGuild, tagLookup, nowStr, upsertOpts)) {
-          archivedSynced += 1;
+
+      // One-time tag dictionary & channel name hydration when missing
+      const existingTags = safeJsonParse(meta?.available_tags_json, []);
+      if (!meta?.name || !Array.isArray(existingTags) || !existingTags.length) {
+        try {
+          const chResp = await fetchWithTimeout(
+            fetchImpl,
+            `${apiBase}/channels/${encodeURIComponent(cid)}`,
+            { headers },
+            timeoutMs,
+          );
+          if (chResp.status === 429) {
+            rateLimited = true;
+            retryAfterMs = Math.max(retryAfterMs, await parseRetryAfterMs(chResp, 60000));
+            errors.push({ scope: "channel", id: cid, status: 429 });
+            break;
+          }
+          if (chResp.ok) {
+            const chData = await chResp.json();
+            const tags = (Array.isArray(chData?.available_tags) ? chData.available_tags : [])
+              .filter((t) => t?.id && t?.name)
+              .map((t) => ({ tag_id: String(t.id), channel_id: cid, name: String(t.name) }));
+            const chName = String(chData?.name || meta?.name || "");
+            const chGuild = String(chData?.guild_id || fallbackGuild);
+            const inner = new Map(tags.map((t) => [t.tag_id, t.name]));
+            tagLookup.set(cid, inner);
+            await env.DB.prepare(
+              `INSERT INTO channels (channel_id, guild_id, name, kind, available_tags_json)
+               VALUES (?, ?, ?, 'forum', ?)
+               ON CONFLICT(channel_id) DO UPDATE SET
+                 guild_id = CASE WHEN excluded.guild_id != '' THEN excluded.guild_id ELSE channels.guild_id END,
+                 name = CASE WHEN excluded.name != '' THEN excluded.name ELSE channels.name END,
+                 available_tags_json = CASE WHEN excluded.available_tags_json != '[]' THEN excluded.available_tags_json ELSE channels.available_tags_json END`,
+            ).bind(cid, chGuild, chName, JSON.stringify(tags)).run().catch(() => {});
+          }
+        } catch {
+          // Non-fatal: proceed with thread discovery even if tag refresh fails.
         }
-        const ts = th.thread_metadata?.archive_timestamp || null;
-        if (ts && (!oldestArchiveTs || ts < oldestArchiveTs)) oldestArchiveTs = ts;
       }
-      const hasMore = Boolean(data?.has_more);
-      await env.DB.prepare(
-        `INSERT INTO channels (channel_id, guild_id, archive_before_ts, last_discovered_at, last_reconciled_at)
-         VALUES (?, ?, ?, ?, CASE WHEN ? = 0 THEN ? ELSE NULL END)
-         ON CONFLICT(channel_id) DO UPDATE SET
-           archive_before_ts = excluded.archive_before_ts,
-           last_discovered_at = excluded.last_discovered_at,
-           last_reconciled_at = CASE WHEN ? = 0 THEN ? ELSE channels.last_reconciled_at END`,
-      ).bind(
-        cid, fallbackGuild, hasMore ? oldestArchiveTs : null, nowStr,
-        hasMore ? 1 : 0, nowStr,
-        hasMore ? 1 : 0, nowStr,
-      ).run().catch(() => {});
+
+      // 2a. User-Token compatible active threads search (includes first_messages + authors + reactions!)
+      if (cfg.include_active_threads && needPerChannelActive && !rateLimited) {
+        try {
+          const searchResp = await fetchWithTimeout(
+            fetchImpl,
+            `${apiBase}/channels/${encodeURIComponent(cid)}/threads/search?archived=false&sort_by=last_message_time&sort_order=desc&limit=${cfg.threads_per_channel}`,
+            { headers },
+            timeoutMs,
+          );
+          if (searchResp.status === 429) {
+            rateLimited = true;
+            retryAfterMs = Math.max(retryAfterMs, await parseRetryAfterMs(searchResp, 60000));
+            errors.push({ scope: "active_search", id: cid, status: 429 });
+            break;
+          }
+          if (!searchResp.ok) {
+            errors.push({ scope: "active_search", id: cid, status: searchResp.status });
+          } else {
+            const sData = await searchResp.json();
+            const threads = Array.isArray(sData?.threads) ? sData.threads : [];
+            const firstMsgMap = indexFirstMessages(sData);
+            for (const th of threads) {
+              const r = await upsertThreadFromDiscord(env, th, cid, fallbackGuild, tagLookup, nowStr, {
+                ...baseUpsertOpts,
+                firstMessage: firstMsgMap.get(String(th.id)) || null,
+              });
+              if (r.ok) activeSynced += 1;
+              if (r.rateLimited) {
+                rateLimited = true;
+                retryAfterMs = Math.max(retryAfterMs, r.retryAfterMs);
+                errors.push({ scope: "starter", id: String(th.id), status: 429 });
+                break;
+              }
+            }
+          }
+        } catch (err) {
+          errors.push({ scope: "active_search", id: cid, error: String(err?.message || err) });
+        }
+      }
+
+      // 2b. Archived backfill (walks channels.archive_before_ts cursor; uses first_messages when present)
+      if (cfg.backfill_archived && !rateLimited) {
+        const before = meta?.archive_before_ts ? `&before=${encodeURIComponent(meta.archive_before_ts)}` : "";
+        let resp;
+        try {
+          resp = await fetchWithTimeout(
+            fetchImpl,
+            `${apiBase}/channels/${encodeURIComponent(cid)}/threads/archived/public?limit=${cfg.threads_per_channel}${before}`,
+            { headers },
+            timeoutMs,
+          );
+        } catch (err) {
+          errors.push({ scope: "archived", id: cid, error: String(err?.message || err) });
+          continue;
+        }
+        if (resp.status === 429) {
+          rateLimited = true;
+          retryAfterMs = Math.max(retryAfterMs, await parseRetryAfterMs(resp, 60000));
+          errors.push({ scope: "archived", id: cid, status: 429 });
+          break;
+        }
+        if (!resp.ok) {
+          errors.push({ scope: "archived", id: cid, status: resp.status });
+          continue;
+        }
+        const data = await resp.json();
+        const threads = Array.isArray(data?.threads) ? data.threads : [];
+        const firstMsgMap = indexFirstMessages(data);
+        let oldestArchiveTs = meta?.archive_before_ts || null;
+        for (const th of threads) {
+          const r = await upsertThreadFromDiscord(env, th, cid, fallbackGuild, tagLookup, nowStr, {
+            ...baseUpsertOpts,
+            firstMessage: firstMsgMap.get(String(th.id)) || null,
+          });
+          if (r.ok) archivedSynced += 1;
+          if (r.rateLimited) {
+            rateLimited = true;
+            retryAfterMs = Math.max(retryAfterMs, r.retryAfterMs);
+            errors.push({ scope: "starter", id: String(th.id), status: 429 });
+            break;
+          }
+          const ts = th.thread_metadata?.archive_timestamp || null;
+          if (ts && (!oldestArchiveTs || ts < oldestArchiveTs)) oldestArchiveTs = ts;
+        }
+        const hasMore = Boolean(data?.has_more);
+        if (!rateLimited) {
+          await env.DB.prepare(
+            `INSERT INTO channels (channel_id, guild_id, archive_before_ts, last_discovered_at, last_reconciled_at)
+             VALUES (?, ?, ?, ?, CASE WHEN ? = 0 THEN ? ELSE NULL END)
+             ON CONFLICT(channel_id) DO UPDATE SET
+               archive_before_ts = excluded.archive_before_ts,
+               last_discovered_at = excluded.last_discovered_at,
+               last_reconciled_at = CASE WHEN ? = 0 THEN ? ELSE channels.last_reconciled_at END`,
+          ).bind(
+            cid, fallbackGuild, hasMore ? oldestArchiveTs : null, nowStr,
+            hasMore ? 1 : 0, nowStr,
+            hasMore ? 1 : 0, nowStr,
+          ).run().catch(() => {});
+        }
+      } else if (!rateLimited) {
+        await env.DB.prepare(
+          `INSERT INTO channels (channel_id, guild_id, last_discovered_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT(channel_id) DO UPDATE SET last_discovered_at = excluded.last_discovered_at`,
+        ).bind(cid, fallbackGuild, nowStr).run().catch(() => {});
+      }
     }
   }
 

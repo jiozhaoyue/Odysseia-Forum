@@ -11,7 +11,7 @@
             <AppIcon name="sync" size-class="w-4 h-4 text-discord-primary" />
             <h3 class="text-white font-bold text-base">全站数据导入 / 导出</h3>
           </div>
-          <button class="text-discord-muted hover:text-white" @click="store.dataModalVisible = false"><AppIcon name="close" /></button>
+          <button class="text-discord-muted hover:text-white p-1" aria-label="关闭" @click="store.dataModalVisible = false"><AppIcon name="close" /></button>
         </div>
 
         <div class="p-5 space-y-5 max-h-[70vh] overflow-y-auto custom-scrollbar text-xs">

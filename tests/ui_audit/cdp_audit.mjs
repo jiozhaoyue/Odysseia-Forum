@@ -270,20 +270,21 @@ async function runAudit() {
         await clickByText("aside button", "偏好设置");
         await sleep(350);
         await auditState(vp, "preferences");
-        await cdp.eval(`document.querySelector('.fixed button')?.click()`);
-        await sleep(200);
+        await cdp.eval(`document.querySelector('button[aria-label="关闭"]')?.click()`);
+        await sleep(250);
 
         // Data transfer modal
         await clickByText("aside button", "数据导入/导出");
         await sleep(350);
         await auditState(vp, "data-transfer");
-        await cdp.eval(`document.querySelector('.fixed button')?.click()`);
-        await sleep(200);
+        await cdp.eval(`document.querySelector('button[aria-label="关闭"]')?.click()`);
+        await sleep(250);
 
         // Sync & system config modal
         await clickByText("aside button", "同步与系统");
         await sleep(400);
         await auditState(vp, "sync-config");
+        await cdp.eval(`document.querySelector('button[aria-label="关闭"]')?.click()`);
       }
 
       if (vp.name === "mobile-390") {
@@ -295,8 +296,12 @@ async function runAudit() {
 
     cdp.close();
   } finally {
+    const exited = new Promise((resolve) => chrome.once("exit", resolve));
     chrome.kill("SIGTERM");
-    fs.rmSync(userDataDir, { recursive: true, force: true });
+    await Promise.race([exited, sleep(3000)]);
+    try {
+      fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {}
   }
 
   fs.writeFileSync(path.join(__dirname, "report.json"), JSON.stringify(report, null, 2));

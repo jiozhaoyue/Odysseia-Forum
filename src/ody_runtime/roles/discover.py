@@ -45,29 +45,51 @@ async def run_discover_once(
         storage.upsert_channel(ch)
 
     channel_set = set(channel_ids)
-    if settings.sync.include_active_threads and guild_ids:
-        for gid in guild_ids:
-            active = await client.list_active_threads(gid, channel_set)
-            for thread_obj in active:
-                tid = str(thread_obj["id"])
-                discovered += 1
-                dedupe = f"fetch_thread:{tid}:{thread_obj.get('last_message_id') or ''}"
-                if queue.enqueue(
-                    dedupe_key=dedupe,
-                    kind="fetch_thread",
-                    payload={"thread_obj": thread_obj},
-                    priority=2,
-                ):
-                    enqueued += 1
+    # Rotate channels by oldest last_discovered_at first for fair multi-channel coverage.
+    refreshed_map = {c.channel_id: c for c in storage.list_channels()}
+    ordered_cids = sorted(
+        channel_ids,
+        key=lambda c: ((refreshed_map.get(c).last_discovered_at or "") if refreshed_map.get(c) else "", c),
+    )
+    selected_cids = (
+        ordered_cids[: settings.sync.channels_per_run]
+        if len(ordered_cids) > settings.sync.channels_per_run
+        else ordered_cids
+    )
+    is_user_token = not getattr(client, "auth_prefix", settings.source.auth_prefix).strip()
+
+    if settings.sync.include_active_threads:
+        if is_user_token:
+            # Discord returns 403 code 20002 on /guilds/{id}/threads/active for user tokens.
+            for cid in selected_cids:
+                active = await client.list_active_forum_threads(cid, limit=settings.sync.threads_per_channel)
+                for thread_obj in active:
+                    tid = str(thread_obj["id"])
+                    discovered += 1
+                    dedupe = f"fetch_thread:{tid}:{thread_obj.get('last_message_id') or ''}"
+                    if queue.enqueue(
+                        dedupe_key=dedupe,
+                        kind="fetch_thread",
+                        payload={"thread_obj": thread_obj},
+                        priority=2,
+                    ):
+                        enqueued += 1
+        elif guild_ids:
+            for gid in guild_ids:
+                active = await client.list_active_threads(gid, channel_set)
+                for thread_obj in active:
+                    tid = str(thread_obj["id"])
+                    discovered += 1
+                    dedupe = f"fetch_thread:{tid}:{thread_obj.get('last_message_id') or ''}"
+                    if queue.enqueue(
+                        dedupe_key=dedupe,
+                        kind="fetch_thread",
+                        payload={"thread_obj": thread_obj},
+                        priority=2,
+                    ):
+                        enqueued += 1
 
     if settings.sync.backfill_archived:
-        # Rotate channels by oldest last_discovered_at first for fair multi-channel coverage.
-        refreshed_map = {c.channel_id: c for c in storage.list_channels()}
-        ordered_cids = sorted(
-            channel_ids,
-            key=lambda c: ((refreshed_map.get(c).last_discovered_at or "") if refreshed_map.get(c) else "", c),
-        )
-        selected_cids = ordered_cids[: settings.sync.channels_per_run] if len(ordered_cids) > settings.sync.channels_per_run else ordered_cids
         page_limit = min(settings.ingest.archive_page_size, settings.sync.threads_per_channel)
 
         for cid in selected_cids:

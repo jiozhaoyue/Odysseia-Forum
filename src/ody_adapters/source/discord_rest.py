@@ -194,6 +194,25 @@ class DiscordReadOnlyRestClient:
             return [t for t in threads if str(t.get("parent_id") or "") in channel_ids]
         return list(threads)
 
+    async def list_active_forum_threads(
+        self,
+        channel_id: str,
+        *,
+        limit: int = 25,
+    ) -> list[dict[str, Any]]:
+        """User-token compatible active thread listing via /channels/{id}/threads/search."""
+        data = await self.request_json(
+            f"channels:{channel_id}:search_active",
+            f"/channels/{channel_id}/threads/search",
+            params={
+                "archived": "false",
+                "sort_by": "last_message_time",
+                "sort_order": "desc",
+                "limit": max(1, min(100, limit)),
+            },
+        )
+        return list(data.get("threads") or [])
+
     async def list_archived_public_threads(
         self,
         channel_id: str,

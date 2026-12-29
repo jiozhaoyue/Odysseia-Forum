@@ -90,11 +90,13 @@ def test_discover_supports_multi_guild_and_rotation(tmp_path: Path) -> None:
 
     async def transport(method: str, url: str, headers: dict[str, str]) -> HttpResponse:
         called_paths.append(url)
-        if "/channels/c1" in url and "/archived/" not in url:
+        if "/channels/c1" in url and "/archived/" not in url and "/threads/search" not in url:
             return HttpResponse(200, {}, json.dumps({"id": "c1", "guild_id": "g1", "name": "C1"}))
-        if "/channels/c2" in url and "/archived/" not in url:
+        if "/channels/c2" in url and "/archived/" not in url and "/threads/search" not in url:
             return HttpResponse(200, {}, json.dumps({"id": "c2", "guild_id": "g2", "name": "C2"}))
         if "/guilds/g1/threads/active" in url or "/guilds/g2/threads/active" in url:
+            return HttpResponse(200, {}, json.dumps({"threads": []}))
+        if "/threads/search" in url:
             return HttpResponse(200, {}, json.dumps({"threads": []}))
         if "/threads/archived/public" in url:
             return HttpResponse(200, {}, json.dumps({"threads": [], "has_more": False}))
@@ -102,6 +104,7 @@ def test_discover_supports_multi_guild_and_rotation(tmp_path: Path) -> None:
 
     settings = load_settings(
         env={
+            "ODY_SOURCE__AUTH_PREFIX": "Bot",
             "ODY_SOURCE__GUILD_IDS": '["g1","g2"]',
             "ODY_SOURCE__CHANNEL_IDS": '["c1","c2"]',
             "ODY_SYNC__CHANNELS_PER_RUN": "1",
@@ -116,8 +119,29 @@ def test_discover_supports_multi_guild_and_rotation(tmp_path: Path) -> None:
     res = asyncio.run(run_discover_once(settings=settings, client=client, storage=storage, queue=queue))
     assert res["guilds"] == 2
     assert res["channels"] == 2
+    assert any("/guilds/g1/threads/active" in u for u in called_paths)
     archived_calls = [u for u in called_paths if "/threads/archived/public" in u]
     assert len(archived_calls) == 1
+
+    # User-token mode must use /channels/{cid}/threads/search instead of bot-only /guilds/{gid}/threads/active
+    called_paths.clear()
+    user_settings = load_settings(
+        env={
+            "ODY_SOURCE__AUTH_PREFIX": "",
+            "ODY_SOURCE__GUILD_IDS": '["g1","g2"]',
+            "ODY_SOURCE__CHANNEL_IDS": '["c1","c2"]',
+            "ODY_SYNC__CHANNELS_PER_RUN": "1",
+        }
+    )
+    user_client = build_discord_client(
+        user_settings,
+        InProcessRateLimitAdapter(global_rps=50, bucket_rps=50),
+        bot_token="user-tok",
+        transport=transport,
+    )
+    asyncio.run(run_discover_once(settings=user_settings, client=user_client, storage=storage, queue=queue))
+    assert not any("/guilds/" in u and "/threads/active" in u for u in called_paths)
+    assert len([u for u in called_paths if "/threads/search" in u]) == 1
     storage.close()
 
 
