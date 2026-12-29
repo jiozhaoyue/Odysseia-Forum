@@ -60,7 +60,7 @@
 
 - **真实 Cloudflare 边缘 `13:30` Cron 实测通过**（Worker `6925db73-df61-4b9c-909f-96e67182173e`，无代理直连 Discord）：`last_run_at=2026-12-29T05:30:30.423Z`、`active_synced=48`、`archived_synced=50`、`channels_checked=["1233691226507575367","1234521076919308348"]`（自动轮转至下 2 频道）、`errors=[]`、`rate_limited=false`、`alert_state={consecutive_failures:0, is_failing:false}`、`next_run_in_minutes=399`（`2026-12-29T12:09:30.423Z`）；远端 D1 累计 `threads=823`（自 `658` 起 `+165`）、`authors=602`（自 `468` 起 `+134`）。
 - **双角色无头 CDP 审计**：`totalChecks: 16, failures: 0, httpErrors: 0, consoleErrors: 0, externalForbidden: 0`（已验证管理员态可见「健康/Webhook/心跳」灯与管理表单，普通成员态彻底隐藏「同步与系统」）。
-- **待处理 UI 一致性项**：本轮及前序新增的 v2 弹窗/视图（`SyncConfigModal` / `DataTransferModal` / `PreferencesModal` 等）未完全复用上游 `027c3ec`（`BannerApplicationModal` / `AdvancedFilterModal` / `AppSidebar`）的 `main.css` 类与 `<Transition>` 动效，待拍板回贴原上游视觉规范。
+- **UI 上游风格对齐已完成**：`SyncConfigModal`、`DataTransferModal`、`PreferencesModal`、`BooklistPickerModal`、`BooklistView`、`CollectionsView` 已全部回贴原上游 `027c3ec` `main.css` 组件类与 `<Transition name="modal">` / `<Transition name="modal-card">` 动效（移除自造胶囊徽章与杂乱框线，`MainView` 产物体积由 `108.77 kB` 降至 `102.97 kB`），双角色 CDP 审计 `16/16` 全绿且已逐张目视核验。
 
 ### 2. Secret 清理与真实 Discord API 联调修复
 - 已写入规范 Secret `DISCORD_TOKEN` 并删除历史误名 Secret；`wrangler secret list` 仅余 `DISCORD_TOKEN:secret_text`。

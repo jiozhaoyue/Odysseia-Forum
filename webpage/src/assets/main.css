@@ -469,10 +469,17 @@
 .banner-application-content {
   width: 90%;
   max-width: 480px;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
   background: #2f3136;
   border-radius: 16px;
   box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
   border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.banner-application-content.is-wide {
+  max-width: 680px;
 }
 .banner-application-header {
   display: flex;
@@ -519,7 +526,10 @@
   transition: all 0.2s ease;
 }
 .rules-link:hover { color: #7289DA; text-decoration: underline; }
-.banner-application-form { padding: 20px; }
+.banner-application-form {
+  padding: 20px;
+  overflow-y: auto;
+}
 .form-group { margin-bottom: 16px; }
 .form-group label {
   display: flex;
@@ -533,10 +543,11 @@
   letter-spacing: 0.5px;
 }
 .form-group label svg { color: #5865F2; }
-.form-group input,
-.form-group select {
+.form-group input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.form-group select,
+.form-group textarea {
   width: 100%;
-  padding: 12px 14px;
+  padding: 10px 14px;
   background: #202225;
   border: 1px solid #40444b;
   border-radius: 10px;
@@ -544,13 +555,51 @@
   font-size: 14px;
   transition: all 0.2s ease;
 }
-.form-group input:focus,
-.form-group select:focus {
+.form-group input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus,
+.form-group select:focus,
+.form-group textarea:focus {
   outline: none;
   border-color: #5865F2;
   box-shadow: 0 0 0 3px rgba(88, 101, 242, 0.15);
 }
-.form-group input::placeholder { color: #72767d; }
+.form-group input::placeholder,
+.form-group textarea::placeholder { color: #72767d; }
+.form-group input[type="checkbox"],
+.form-group input[type="radio"] {
+  accent-color: #5865F2;
+  cursor: pointer;
+}
+.form-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #dcddde;
+  cursor: pointer;
+}
+.form-check input {
+  accent-color: #5865F2;
+  cursor: pointer;
+}
+.form-section-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #8e9297;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding-bottom: 6px;
+  margin: 18px 0 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.form-ok {
+  background: rgba(59, 165, 92, 0.12);
+  border: 1px solid rgba(59, 165, 92, 0.45);
+  border-radius: 10px;
+  padding: 12px;
+  color: #57f287;
+  font-size: 13px;
+  margin-bottom: 16px;
+}
 .form-group select {
   cursor: pointer;
   appearance: none;

@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:18765",
-  "timestamp": "2026-12-29T05:29:35.997Z",
+  "timestamp": "2026-12-29T05:35:09.784Z",
   "consoleErrors": [],
   "httpErrors": [],
   "externalRequests": [],
@@ -87,7 +87,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 180
+      "textLen": 179
     },
     {
       "viewport": "desktop-1440",
@@ -101,7 +101,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 206
+      "textLen": 207
     },
     {
       "viewport": "desktop-1440",
@@ -115,7 +115,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 328
+      "textLen": 317
     },
     {
       "viewport": "desktop-1440",
@@ -129,7 +129,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 378
+      "textLen": 358
     },
     {
       "viewport": "desktop-1440",
@@ -143,7 +143,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 818
+      "textLen": 755
     },
     {
       "viewport": "laptop-1024",

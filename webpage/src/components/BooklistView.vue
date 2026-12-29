@@ -1,121 +1,85 @@
 <template>
-  <div class="space-y-5">
-    <!-- Header -->
+  <div class="space-y-4">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex items-center gap-2">
         <AppIcon name="menu_book" size-class="w-5 h-5 text-discord-primary" />
         <h2 class="text-lg font-semibold text-white">书单管理</h2>
       </div>
       <div class="flex items-center gap-2">
-        <button
-          class="px-3 py-1.5 rounded-lg text-xs font-medium bg-discord-element hover:bg-white/10 text-discord-muted hover:text-white border border-white/10 flex items-center gap-1.5 transition-colors"
-          @click="exportAllBooklists"
-        >
+        <button class="btn-cancel py-1.5 px-3 text-xs flex items-center gap-1.5" @click="exportAllBooklists">
           <AppIcon name="download" size-class="w-3.5 h-3.5" />
           导出书单
         </button>
-        <button
-          class="px-3 py-1.5 rounded-lg text-xs font-medium bg-discord-primary hover:bg-discord-hover text-white flex items-center gap-1.5 transition-colors"
-          @click="openCreate"
-        >
+        <button class="btn-submit py-1.5 px-3 text-xs" @click="openCreate">
           <AppIcon name="add" size-class="w-3.5 h-3.5" />
           新建书单
         </button>
       </div>
     </div>
 
-    <!-- Tabs -->
-    <div class="flex items-center gap-2 border-b border-white/10 pb-2 text-xs">
+    <div class="flex items-center gap-1 border-b border-white/10 pb-2 text-sm">
       <button
-        class="px-3 py-1.5 rounded-lg font-medium transition-colors"
-        :class="tab === 'my' ? 'bg-discord-primary text-white' : 'text-discord-muted hover:text-white hover:bg-white/5'"
+        class="px-3 py-1.5 rounded-lg transition-colors"
+        :class="tab === 'my' ? 'bg-discord-element text-white font-semibold' : 'text-discord-muted hover:text-gray-300 hover:bg-discord-element/50'"
         @click="switchTab('my')"
       >我的书单 ({{ myBooklists.length }})</button>
       <button
-        class="px-3 py-1.5 rounded-lg font-medium transition-colors"
-        :class="tab === 'collected' ? 'bg-discord-primary text-white' : 'text-discord-muted hover:text-white hover:bg-white/5'"
+        class="px-3 py-1.5 rounded-lg transition-colors"
+        :class="tab === 'collected' ? 'bg-discord-element text-white font-semibold' : 'text-discord-muted hover:text-gray-300 hover:bg-discord-element/50'"
         @click="switchTab('collected')"
       >收藏的书单</button>
       <button
-        class="px-3 py-1.5 rounded-lg font-medium transition-colors"
-        :class="tab === 'public' ? 'bg-discord-primary text-white' : 'text-discord-muted hover:text-white hover:bg-white/5'"
+        class="px-3 py-1.5 rounded-lg transition-colors"
+        :class="tab === 'public' ? 'bg-discord-element text-white font-semibold' : 'text-discord-muted hover:text-gray-300 hover:bg-discord-element/50'"
         @click="switchTab('public')"
       >公开书单</button>
     </div>
 
     <!-- Detail View -->
     <div v-if="activeBooklist" class="space-y-4">
-      <div class="bg-discord-sidebar rounded-xl border border-white/10 p-4 flex flex-wrap items-start justify-between gap-4">
+      <div class="bg-[#202225] rounded-xl border border-white/5 p-4 flex flex-wrap items-start justify-between gap-4">
         <div class="min-w-0 flex-1">
-          <button class="text-xs text-discord-primary hover:text-white flex items-center gap-1 mb-2" @click="activeBooklist = null">
+          <button class="text-xs text-discord-primary hover:underline flex items-center gap-1 mb-2" @click="activeBooklist = null">
             <AppIcon name="chevron_left" size-class="w-3.5 h-3.5" /> 返回列表
           </button>
           <h3 class="text-base font-bold text-white">{{ activeBooklist.title }}</h3>
           <p v-if="activeBooklist.description" class="text-xs text-discord-muted mt-1">{{ activeBooklist.description }}</p>
-          <div class="flex flex-wrap gap-3 text-[11px] text-discord-muted mt-2">
-            <span>{{ activeBooklist.item_count }} 篇帖子</span>
-            <span>{{ activeBooklist.is_public ? '公开' : '私有' }}</span>
-            <span>排序：{{ Number(activeBooklist.display_type) === 2 ? '自定义顺序' : '加入时间倒序' }}</span>
+          <div class="form-hint mt-2">
+            {{ activeBooklist.item_count }} 篇帖子 · {{ activeBooklist.is_public ? '公开' : '私有' }} · 排序：{{ Number(activeBooklist.display_type) === 2 ? '自定义顺序' : '加入时间倒序' }}
           </div>
         </div>
         <div class="flex flex-wrap gap-2">
-          <button
-            class="px-3 py-1.5 rounded-lg text-xs bg-discord-element hover:bg-white/10 text-gray-200 border border-white/10 flex items-center gap-1"
-            @click="exportSingleBooklist(activeBooklist)"
-          >
+          <button class="btn-cancel py-1.5 px-3 text-xs flex items-center gap-1" @click="exportSingleBooklist(activeBooklist)">
             <AppIcon name="download" size-class="w-3.5 h-3.5" /> 导出
           </button>
-          <button
-            class="px-3 py-1.5 rounded-lg text-xs bg-discord-element hover:bg-white/10 text-gray-200 border border-white/10"
-            @click="openEdit(activeBooklist)"
-          >编辑</button>
-          <button
-            class="px-3 py-1.5 rounded-lg text-xs bg-discord-red/20 hover:bg-discord-red text-discord-red hover:text-white border border-discord-red/30 transition-colors"
-            @click="handleDelete(activeBooklist)"
-          >删除</button>
+          <button class="btn-cancel py-1.5 px-3 text-xs" @click="openEdit(activeBooklist)">编辑</button>
+          <button class="px-3 py-1.5 rounded-lg text-xs text-discord-red hover:bg-discord-red/20 border border-discord-red/40 transition-colors" @click="handleDelete(activeBooklist)">删除</button>
         </div>
       </div>
 
-      <div v-if="detailItems.length === 0" class="text-center py-12 text-discord-muted text-sm bg-discord-sidebar/50 rounded-xl border border-white/5">
+      <div v-if="detailItems.length === 0" class="text-center py-12 text-discord-muted text-sm bg-[#202225]/60 rounded-xl border border-white/5">
         书单暂无帖子，可在搜索结果的卡片或详情页点击「加入书单」。
       </div>
-      <div v-else class="space-y-3">
+      <div v-else class="divide-y divide-white/5 bg-[#202225] rounded-xl border border-white/5">
         <div
           v-for="item in detailItems"
           :key="item.item_id"
-          class="bg-discord-sidebar rounded-xl border border-white/10 p-4 flex flex-col md:flex-row md:items-center justify-between gap-3"
+          class="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3"
         >
           <div class="min-w-0 flex-1 space-y-1.5">
-            <div class="flex items-center gap-2">
-              <button class="text-sm font-semibold text-white hover:text-discord-primary text-left truncate" @click="store.openDetail(item)">
-                {{ item.title }}
-              </button>
-            </div>
+            <button class="text-sm font-semibold text-white hover:text-discord-primary text-left truncate block max-w-full" @click="store.openDetail(item)">
+              {{ item.title }}
+            </button>
             <p v-if="item.first_message_excerpt" class="text-xs text-discord-muted line-clamp-2">{{ item.first_message_excerpt }}</p>
             <div class="flex flex-wrap items-center gap-2 pt-1">
-              <input
-                v-model="item.comment"
-                placeholder="推荐语 / 备注..."
-                class="bg-discord-element text-xs text-gray-200 rounded-lg px-2.5 py-1 border border-white/10 flex-1 min-w-[160px]"
-              >
-              <input
-                v-model.number="item.display_order"
-                type="number"
-                title="排序权重（越小越靠前）"
-                class="bg-discord-element text-xs text-gray-200 rounded-lg px-2 py-1 border border-white/10 w-20"
-              >
-              <button
-                class="px-2.5 py-1 rounded-lg text-xs bg-discord-primary/80 hover:bg-discord-primary text-white"
-                @click="saveItem(item)"
-              >保存</button>
+              <input v-model="item.comment" placeholder="推荐语 / 备注..." class="filter-input flex-1 min-w-[160px] py-1.5 text-xs">
+              <input v-model.number="item.display_order" type="number" title="排序权重（越小越靠前）" class="filter-input w-20 py-1.5 text-xs">
+              <button class="btn-submit py-1.5 px-3 text-xs" @click="saveItem(item)">保存</button>
             </div>
           </div>
-          <div class="flex items-center gap-2 flex-shrink-0">
-            <a :href="getPostLinks(item, 'search').webLink" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1.5 rounded-lg text-xs bg-discord-element hover:bg-white/10 text-gray-200 border border-white/10">WEB</a>
-            <button
-              class="px-2.5 py-1.5 rounded-lg text-xs bg-discord-red/20 hover:bg-discord-red text-discord-red hover:text-white transition-colors"
-              @click="removeItem(item)"
-            >移出</button>
+          <div class="flex items-center gap-3 flex-shrink-0 text-xs">
+            <a :href="getPostLinks(item, 'search').webLink" target="_blank" rel="noopener noreferrer" class="text-discord-primary hover:underline">WEB</a>
+            <button class="text-discord-red hover:underline" @click="removeItem(item)">移出</button>
           </div>
         </div>
       </div>
@@ -123,27 +87,25 @@
 
     <!-- List View -->
     <div v-else>
-      <div v-if="displayedBooklists.length === 0" class="text-center py-16 text-discord-muted text-sm bg-discord-sidebar/50 rounded-xl border border-white/5">
+      <div v-if="displayedBooklists.length === 0" class="text-center py-16 text-discord-muted text-sm bg-[#202225]/60 rounded-xl border border-white/5">
         暂无书单，点击右上角「新建书单」或通过「数据导入/导出」导入原版书单备份。
       </div>
       <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
         <div
           v-for="bl in displayedBooklists"
           :key="bl.booklist_id"
-          class="bg-discord-sidebar rounded-xl border border-white/10 hover:border-discord-primary/50 p-4 flex flex-col gap-2 cursor-pointer transition-colors"
+          class="card-inner p-4 cursor-pointer gap-2"
           @click="openBooklist(bl)"
         >
           <div class="flex items-start justify-between gap-2">
             <h3 class="text-sm font-bold text-white line-clamp-1">{{ bl.title }}</h3>
-            <span class="text-[10px] px-1.5 py-0.5 rounded bg-discord-element text-discord-muted flex-shrink-0">
-              {{ bl.is_public ? '公开' : '私有' }}
-            </span>
+            <span class="text-[11px] text-discord-muted flex-shrink-0">{{ bl.is_public ? '公开' : '私有' }}</span>
           </div>
           <p class="text-xs text-discord-muted line-clamp-2 min-h-[2.5rem]">{{ bl.description || '暂无简介' }}</p>
-          <div class="mt-auto pt-2 border-t border-white/5 flex items-center justify-between text-[11px] text-discord-muted">
+          <div class="mt-auto pt-2 border-t border-white/5 flex items-center justify-between text-xs text-discord-muted">
             <span>{{ bl.item_count }} 篇 · 收藏 {{ bl.collection_count }}</span>
             <button
-              class="px-2 py-0.5 rounded hover:bg-white/10 transition-colors"
+              class="hover:text-white transition-colors"
               :class="bl.collected_flag ? 'text-yellow-400' : 'text-discord-muted'"
               @click.stop="toggleCollect(bl)"
             >{{ bl.collected_flag ? '已收藏' : '收藏' }}</button>
@@ -154,41 +116,50 @@
 
     <!-- Create/Edit Modal -->
     <Teleport to="body">
-      <div v-if="formVisible" class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" @click.self="formVisible = false">
-        <div class="bg-discord-sidebar rounded-2xl border border-white/10 w-full max-w-md overflow-hidden shadow-2xl">
-          <div class="flex items-center justify-between px-5 py-4 border-b border-white/10">
-            <h3 class="text-white font-bold text-base">{{ editingId ? '编辑书单' : '新建书单' }}</h3>
-            <button class="text-discord-muted hover:text-white" @click="formVisible = false"><AppIcon name="close" /></button>
-          </div>
-          <form class="p-5 space-y-4" @submit.prevent="submitForm">
-            <div>
-              <label class="block text-xs text-discord-muted mb-1">标题</label>
-              <input v-model="form.title" required class="filter-input" placeholder="输入书单标题">
-            </div>
-            <div>
-              <label class="block text-xs text-discord-muted mb-1">简介</label>
-              <textarea v-model="form.description" rows="3" class="filter-input" placeholder="可选简介" />
-            </div>
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="block text-xs text-discord-muted mb-1">排序方式</label>
-                <select v-model.number="form.display_type" class="filter-input">
-                  <option :value="1">加入时间倒序</option>
-                  <option :value="2">自定义权重</option>
-                </select>
+      <Transition name="modal">
+        <div v-if="formVisible" class="fixed inset-0 z-[100] bg-black/85 backdrop-blur-md flex items-center justify-center p-4" @click="formVisible = false">
+          <Transition name="modal-card" appear>
+            <div class="banner-application-content" @click.stop>
+              <div class="banner-application-header">
+                <h3 class="text-lg font-bold text-white flex items-center gap-2">
+                  <AppIcon name="menu_book" size-class="w-5 h-5 text-discord-primary" />
+                  {{ editingId ? '编辑书单' : '新建书单' }}
+                </h3>
+                <button class="close-btn" aria-label="关闭" @click="formVisible = false">
+                  <AppIcon name="close" size-class="w-5 h-5" />
+                </button>
               </div>
-              <label class="flex items-center gap-2 text-xs text-gray-200 mt-5 cursor-pointer">
-                <input v-model="form.is_public" type="checkbox" class="rounded">
-                公开书单
-              </label>
+              <form class="banner-application-form" @submit.prevent="submitForm">
+                <div class="form-group">
+                  <label>标题</label>
+                  <input v-model="form.title" required placeholder="输入书单标题">
+                </div>
+                <div class="form-group">
+                  <label>简介</label>
+                  <textarea v-model="form.description" rows="3" placeholder="可选简介" />
+                </div>
+                <div class="grid grid-cols-2 gap-3 items-center">
+                  <div class="form-group" style="margin-bottom: 0">
+                    <label>排序方式</label>
+                    <select v-model.number="form.display_type">
+                      <option :value="1">加入时间倒序</option>
+                      <option :value="2">自定义权重</option>
+                    </select>
+                  </div>
+                  <label class="form-check mt-6">
+                    <input v-model="form.is_public" type="checkbox">
+                    公开书单
+                  </label>
+                </div>
+                <div class="form-actions">
+                  <button type="button" class="btn-cancel" @click="formVisible = false">取消</button>
+                  <button type="submit" class="btn-submit">保存</button>
+                </div>
+              </form>
             </div>
-            <div class="flex justify-end gap-2 pt-2">
-              <button type="button" class="px-4 py-2 text-xs rounded-lg bg-discord-element text-discord-muted hover:text-white" @click="formVisible = false">取消</button>
-              <button type="submit" class="px-4 py-2 text-xs rounded-lg bg-discord-primary hover:bg-discord-hover text-white font-medium">保存</button>
-            </div>
-          </form>
+          </Transition>
         </div>
-      </div>
+      </Transition>
     </Teleport>
   </div>
 </template>

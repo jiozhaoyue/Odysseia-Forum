@@ -1,43 +1,52 @@
 <template>
   <Teleport to="body">
-    <div
-      v-if="store.booklistPickerThread"
-      class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-      @click.self="close"
-    >
-      <div class="bg-discord-sidebar rounded-2xl border border-white/10 w-full max-w-md overflow-hidden shadow-2xl">
-        <div class="flex items-center justify-between px-5 py-4 border-b border-white/10">
-          <div class="flex items-center gap-2 min-w-0">
-            <AppIcon name="menu_book" size-class="w-4 h-4 text-discord-primary" />
-            <h3 class="text-white font-bold text-sm truncate">加入书单</h3>
+    <Transition name="modal">
+      <div
+        v-if="store.booklistPickerThread"
+        class="fixed inset-0 z-[100] bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
+        @click="close"
+      >
+        <Transition name="modal-card" appear>
+          <div class="banner-application-content" @click.stop>
+            <div class="banner-application-header">
+              <h3 class="text-lg font-bold text-white flex items-center gap-2">
+                <AppIcon name="menu_book" size-class="w-5 h-5 text-discord-primary" />
+                加入书单
+              </h3>
+              <button class="close-btn" aria-label="关闭" @click="close">
+                <AppIcon name="close" size-class="w-5 h-5" />
+              </button>
+            </div>
+
+            <div class="banner-application-form custom-scrollbar">
+              <p class="form-hint mb-3 line-clamp-2">{{ store.booklistPickerThread.title }}</p>
+              <div class="form-group">
+                <input v-model="comment" type="text" placeholder="推荐语 / 备注（可选）">
+              </div>
+
+              <div class="divide-y divide-white/5 max-h-48 overflow-y-auto custom-scrollbar mb-4">
+                <button
+                  v-for="bl in booklists"
+                  :key="bl.booklist_id"
+                  type="button"
+                  class="w-full text-left px-2 py-2.5 hover:bg-white/5 flex items-center justify-between transition-colors rounded"
+                  @click="pickBooklist(bl)"
+                >
+                  <span class="text-sm text-white truncate">{{ bl.title }}</span>
+                  <span class="text-xs text-discord-muted flex-shrink-0">{{ bl.item_count }} 篇</span>
+                </button>
+                <p v-if="!booklists.length" class="form-hint text-center py-4">还没有书单，可在下方快速新建。</p>
+              </div>
+
+              <form class="flex gap-2 pt-3 border-t border-white/10" @submit.prevent="quickCreate">
+                <input v-model="newTitle" class="filter-input flex-1" placeholder="新书单名称...">
+                <button type="submit" class="btn-submit flex-shrink-0">新建并加入</button>
+              </form>
+            </div>
           </div>
-          <button class="text-discord-muted hover:text-white" @click="close"><AppIcon name="close" /></button>
-        </div>
-
-        <div class="p-5 space-y-4">
-          <p class="text-xs text-discord-muted line-clamp-2">{{ store.booklistPickerThread.title }}</p>
-          <input v-model="comment" class="filter-input" placeholder="推荐语 / 备注（可选）">
-
-          <div class="space-y-2 max-h-48 overflow-y-auto custom-scrollbar">
-            <button
-              v-for="bl in booklists"
-              :key="bl.booklist_id"
-              class="w-full text-left px-3 py-2.5 rounded-lg bg-discord-element hover:bg-discord-primary/20 border border-white/5 hover:border-discord-primary/40 flex items-center justify-between transition-colors"
-              @click="pickBooklist(bl)"
-            >
-              <span class="text-sm text-white truncate">{{ bl.title }}</span>
-              <span class="text-[11px] text-discord-muted flex-shrink-0">{{ bl.item_count }} 篇</span>
-            </button>
-            <p v-if="!booklists.length" class="text-xs text-discord-muted text-center py-4">还没有书单，可在下方快速新建。</p>
-          </div>
-
-          <form class="flex gap-2 pt-2 border-t border-white/10" @submit.prevent="quickCreate">
-            <input v-model="newTitle" class="filter-input flex-1" placeholder="新书单名称...">
-            <button type="submit" class="px-3 py-2 rounded-lg bg-discord-primary hover:bg-discord-hover text-white text-xs font-medium flex-shrink-0">新建并加入</button>
-          </form>
-        </div>
+        </Transition>
       </div>
-    </div>
+    </Transition>
   </Teleport>
 </template>
 
