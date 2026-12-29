@@ -2,6 +2,10 @@ name = "odysseia-indexer"
 main = "src/index.js"
 compatibility_date = "2025-05-01"
 
+routes = [
+  { pattern = "odysseia-indexer.zhaoyuecst.us.ci", custom_domain = true }
+]
+
 [assets]
 directory = "../../webpage/dist"
 binding = "ASSETS"
@@ -10,8 +14,8 @@ run_worker_first = true
 
 [vars]
 AUTH_MODE = "cf_access" # cf_access | api_token | discord_oauth_cached
-CF_ACCESS_TEAM_DOMAIN = "" # e.g. yourteam.cloudflareaccess.com
-CF_ACCESS_AUD = "" # Application Audience (AUD) tag from Zero Trust Access
+CF_ACCESS_TEAM_DOMAIN = "withered-fog-ac29.cloudflareaccess.com"
+CF_ACCESS_AUD = "5532eb3a11588fa39b6ed3d369f274edd1fc284893df366e342b5157b0afc4b3"
 ALLOWED_EMAILS = "jiozhaoyue@proton.me"
 FRONTEND_ORIGIN = ""
 DISCORD_ROLE_CACHE_TTL_S = "21600"
