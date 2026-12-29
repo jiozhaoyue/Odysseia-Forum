@@ -94,7 +94,7 @@ class RankingSettings(BaseModel):
 class UISettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    site_title: str = "Odysseia 索引站"
+    site_title: str = ""
     default_exemption_markers: list[str] = Field(default_factory=lambda: ["禁", "🈲"])
 
 
@@ -104,6 +104,7 @@ class WorkerSettings(BaseModel):
     procs: int = Field(default=1, ge=1)
     cover_procs: int = Field(default=1, ge=1)
     poll_sleep_s: float = Field(default=1.0, gt=0)
+    worker_id: str = ""
 
 
 class IngestSettings(BaseModel):
@@ -119,6 +120,13 @@ class IngestSettings(BaseModel):
     reconcile_stale_after_d: int = Field(default=14, ge=1)
     soft_delete_min_404: int = Field(default=3, ge=1)
     soft_delete_recheck_hours: int = Field(default=12, ge=1)
+    keep_tags: list[str] = Field(default_factory=lambda: ["op", "pin", "bot", "linked"])
+    page_budget_per_run: int = Field(default=30, ge=1, le=5000)
+    bot_cmd_rps: float = Field(default=0.15, gt=0, le=1.0)
+    source_mode: Literal["local-first", "remote-only", "local-only"] = "local-first"
+    allow_unlisted_channels: bool = False
+    fetch_pins: bool = True
+    follow_linked_refs: bool = True
 
 
 class MediaSettings(BaseModel):
@@ -173,6 +181,10 @@ class SyncSettings(BaseModel):
     alert_cooldown_minutes: int = Field(default=60, ge=1, le=1440)
     stale_alert_hours: int = Field(default=14, ge=1, le=168)
     alert_on_429: bool = False
+    cloud_sync_url: str = ""
+    cloud_sync_token_env: str = "ODY_CLOUD_SYNC_TOKEN"
+    events_summary_max_rows: int = Field(default=5000, ge=100, le=50000)
+    cron_mode: Literal["discover_enqueue", "light_index", "off"] = "discover_enqueue"
 
 
 class AppSettings(BaseModel):
@@ -292,6 +304,14 @@ def _apply_env_overrides(data: dict[str, Any], env: dict[str, str]) -> dict[str,
             if isinstance(raw_c, list)
             else [x.strip() for x in str(raw_c).split(",") if x.strip()]
         )
+    if env.get("ODY_CLOUD_SYNC_URL"):
+        out.setdefault("sync", {})
+        out["sync"] = dict(out["sync"])
+        out["sync"]["cloud_sync_url"] = env["ODY_CLOUD_SYNC_URL"].strip().rstrip("/")
+    if env.get("ODY_WORKER_ID"):
+        out.setdefault("worker", {})
+        out["worker"] = dict(out["worker"])
+        out["worker"]["worker_id"] = env["ODY_WORKER_ID"].strip()
     for key, raw in env.items():
         if not key.startswith("ODY_") or "__" not in key:
             continue

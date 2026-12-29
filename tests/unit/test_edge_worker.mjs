@@ -750,3 +750,67 @@ test("Legacy sync_config schema without settings_json remains backward compatibl
   const patch = buildSyncPatch(legacyCfg, { settings: { site_title: "兼容测试" } }, {});
   assert.equal(JSON.parse(patch.settings_json).site_title, "兼容测试");
 });
+
+test("SYNC_SERVICE_TOKEN bypasses cf_access, enforces channel whitelist, and supports mirror push/pull/coverage", async () => {
+  const db = createMockDb({
+    channels: [
+      { channel_id: "c_allow", guild_id: "g1", guild_name: "G1", parent_id: "cat1", category_name: "Cat 1", position: 1, is_whitelisted: 1, name: "Allowed", channel_type: "forum", available_tags_json: "[]", thread_count: 1, updated_at: "2026-12-28T00:00:00Z" },
+      { channel_id: "c_block", guild_id: "g1", guild_name: "G1", parent_id: "cat1", category_name: "Cat 1", position: 2, is_whitelisted: 0, name: "Blocked", channel_type: "forum", available_tags_json: "[]", thread_count: 1, updated_at: "2026-12-28T00:00:00Z" },
+    ],
+    syncRow: {
+      id: 1,
+      enabled: 1,
+      auth_prefix: "",
+      guild_ids_json: JSON.stringify(["g1"]),
+      channel_ids_json: JSON.stringify(["c_allow"]),
+      min_interval_minutes: 60,
+      max_interval_minutes: 120,
+      channels_per_run: 2,
+      threads_per_channel: 50,
+      include_active_threads: 1,
+      backfill_archived: 1,
+      sync_images: 0,
+      next_run_after_ms: 0,
+      last_run_at: null,
+      last_result_json: "{}",
+      settings_json: "{}",
+    },
+  });
+  const env = {
+    DB: db,
+    AUTH_MODE: "cf_access",
+    SYNC_SERVICE_TOKEN: "svc-secret-999",
+  };
+  // Without token -> 401
+  const r401 = await worker.fetch(new Request("https://edge.test/v1/meta/channels"), env, {});
+  assert.equal(r401.status, 401);
+
+  const authHeaders = { Authorization: "Bearer svc-secret-999", "Content-Type": "application/json" };
+  // Default /v1/meta/channels -> only whitelisted
+  const rCh = await worker.fetch(new Request("https://edge.test/v1/meta/channels", { headers: authHeaders }), env, {});
+  assert.equal(rCh.status, 200);
+  const chList = await rCh.json();
+  assert.equal(chList.length, 1);
+  assert.equal(chList[0].channel_id, "c_allow");
+
+  // Admin ?include_unlisted=1 -> both channels
+  const rAll = await worker.fetch(new Request("https://edge.test/v1/meta/channels?include_unlisted=1", { headers: authHeaders }), env, {});
+  assert.equal(rAll.status, 200);
+  const allList = await rAll.json();
+  assert.equal(allList.length, 2);
+
+  // Mirror coverage-check
+  const rCov = await worker.fetch(
+    new Request("https://edge.test/v1/sync/mirror/coverage-check", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ threads: [{ thread_id: "t99", last_message_id: "12345" }] }),
+    }),
+    env,
+    {},
+  );
+  assert.equal(rCov.status, 200);
+  const covBody = await rCov.json();
+  assert.equal(covBody.results.length, 1);
+  assert.equal(covBody.results[0].action, "fetch");
+});

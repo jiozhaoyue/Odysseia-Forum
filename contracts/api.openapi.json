@@ -665,6 +665,11 @@
             "title": "Guild Id",
             "type": "string"
           },
+          "guild_name": {
+            "default": "",
+            "title": "Guild Name",
+            "type": "string"
+          },
           "name": {
             "default": "",
             "title": "Name",
@@ -674,6 +679,33 @@
             "default": "forum",
             "title": "Kind",
             "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Parent Id"
+          },
+          "category_name": {
+            "default": "",
+            "title": "Category Name",
+            "type": "string"
+          },
+          "position": {
+            "default": 0,
+            "title": "Position",
+            "type": "integer"
+          },
+          "is_whitelisted": {
+            "default": false,
+            "title": "Is Whitelisted",
+            "type": "boolean"
           },
           "available_tags": {
             "items": {
@@ -912,6 +944,11 @@
           "include_deleted": {
             "default": false,
             "title": "Include Deleted",
+            "type": "boolean"
+          },
+          "include_unlisted": {
+            "default": false,
+            "title": "Include Unlisted",
             "type": "boolean"
           },
           "sort_method": {

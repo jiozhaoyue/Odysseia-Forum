@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import socket
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -14,13 +13,15 @@ from ody_adapters.source.discord_rest import (
     DiscordReadOnlyRestClient,
     DiscordTransientError,
 )
+from ody_core.crawler_rules import make_stateless_worker_id
 from ody_core.models import AuthorRecord, IngestEnvelope, JobRecord, utc_now_iso
 from ody_core.ports import JobQueueAdapter, TokenizerAdapter
 from ody_core.settings import AppSettings
 
 
-def _build_worker_id(suffix: str = "") -> str:
-    return f"{socket.gethostname()}:{os.getpid()}{(':' + suffix) if suffix else ''}"
+def _build_worker_id(suffix: str = "", explicit: str = "") -> str:
+    base = make_stateless_worker_id(explicit)
+    return f"{base}:{os.getpid()}{(':' + suffix) if suffix else ''}"
 
 
 def _build_tag_lookup(storage: Any) -> dict[str, dict[str, str]]:
@@ -167,7 +168,7 @@ async def run_crawl_worker(
     drain: bool = False,
     worker_suffix: str = "",
 ) -> dict[str, int]:
-    owner = _build_worker_id(worker_suffix)
+    owner = _build_worker_id(worker_suffix, explicit=settings.worker.worker_id)
     counts = {"ok": 0, "missing_404": 0, "retried": 0, "skipped": 0}
     tag_lookup = _build_tag_lookup(storage)
     while True:

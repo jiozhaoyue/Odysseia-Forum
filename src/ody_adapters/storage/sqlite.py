@@ -4,17 +4,29 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import uuid
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from ody_core.crawler_rules import (
+    default_record_type_entries,
+    make_auto_record_type,
+    merge_crawl_index,
+    normalize_type_code,
+)
 from ody_core.merge import merge_thread, record_missing_404
 from ody_core.models import (
     AuthorRecord,
     ChannelRecord,
+    CrawlEventRecord,
+    CrawlTaskRecord,
     DeltaBatch,
+    GuildRecord,
     IngestEnvelope,
+    RecordTypeEntry,
     TagRecord,
+    ThreadCrawlIndex,
     ThreadRecord,
     utc_now_iso,
 )
@@ -27,11 +39,23 @@ CREATE TABLE IF NOT EXISTS meta_counters (
 );
 INSERT OR IGNORE INTO meta_counters (key, value) VALUES ('change_seq', 0);
 
+CREATE TABLE IF NOT EXISTS guilds (
+    guild_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    icon_url TEXT,
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS channels (
     channel_id TEXT PRIMARY KEY,
     guild_id TEXT NOT NULL DEFAULT '',
+    guild_name TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL DEFAULT 'forum',
+    parent_id TEXT,
+    category_name TEXT NOT NULL DEFAULT '',
+    position INTEGER NOT NULL DEFAULT 0,
+    is_whitelisted INTEGER NOT NULL DEFAULT 0,
     available_tags_json TEXT NOT NULL DEFAULT '[]',
     active_cursor TEXT,
     archive_before_ts TEXT,
@@ -132,6 +156,83 @@ CREATE TABLE IF NOT EXISTS sync_state (
     rows_written_today INTEGER NOT NULL DEFAULT 0,
     quota_day_utc TEXT
 );
+
+CREATE TABLE IF NOT EXISTS record_types (
+    code TEXT PRIMARY KEY,
+    category TEXT NOT NULL DEFAULT 'system',
+    label_zh TEXT NOT NULL DEFAULT '',
+    label_en TEXT NOT NULL DEFAULT '',
+    severity TEXT NOT NULL DEFAULT 'info',
+    retryable INTEGER NOT NULL DEFAULT 0,
+    description TEXT NOT NULL DEFAULT '',
+    schema_hint_json TEXT NOT NULL DEFAULT '{}',
+    auto_registered INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS crawl_events (
+    event_id TEXT PRIMARY KEY,
+    ts_iso TEXT NOT NULL,
+    run_id TEXT NOT NULL DEFAULT '',
+    worker_id TEXT NOT NULL DEFAULT '',
+    scope TEXT NOT NULL DEFAULT '',
+    entity_type TEXT NOT NULL DEFAULT 'thread',
+    target_id TEXT NOT NULL DEFAULT '',
+    guild_id TEXT NOT NULL DEFAULT '',
+    channel_id TEXT NOT NULL DEFAULT '',
+    type_code TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'ok',
+    http_status INTEGER,
+    retry_after_s REAL,
+    duration_ms INTEGER,
+    counts_json TEXT NOT NULL DEFAULT '{}',
+    detail_json TEXT NOT NULL DEFAULT '{}',
+    message TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_crawl_events_ts ON crawl_events(ts_iso DESC);
+CREATE INDEX IF NOT EXISTS idx_crawl_events_type ON crawl_events(type_code);
+CREATE INDEX IF NOT EXISTS idx_crawl_events_target ON crawl_events(target_id);
+
+CREATE TABLE IF NOT EXISTS thread_crawl_index (
+    thread_id TEXT PRIMARY KEY,
+    guild_id TEXT NOT NULL DEFAULT '',
+    channel_id TEXT NOT NULL DEFAULT '',
+    coverage_level TEXT NOT NULL DEFAULT 'none',
+    last_seen_msg_id TEXT NOT NULL DEFAULT '',
+    last_message_id_remote TEXT NOT NULL DEFAULT '',
+    op_count INTEGER NOT NULL DEFAULT 0,
+    pin_count INTEGER NOT NULL DEFAULT 0,
+    bot_count INTEGER NOT NULL DEFAULT 0,
+    linked_count INTEGER NOT NULL DEFAULT 0,
+    other_skipped INTEGER NOT NULL DEFAULT 0,
+    access_state TEXT NOT NULL DEFAULT 'ok',
+    protection_flags_json TEXT NOT NULL DEFAULT '[]',
+    last_event_code TEXT NOT NULL DEFAULT '',
+    source_node TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_tci_channel ON thread_crawl_index(channel_id);
+CREATE INDEX IF NOT EXISTS idx_tci_updated ON thread_crawl_index(updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS crawl_tasks (
+    task_id TEXT PRIMARY KEY,
+    dedupe_key TEXT UNIQUE NOT NULL,
+    task_kind TEXT NOT NULL DEFAULT 'targeted_op_pin',
+    thread_id TEXT NOT NULL DEFAULT '',
+    channel_id TEXT NOT NULL DEFAULT '',
+    guild_id TEXT NOT NULL DEFAULT '',
+    priority INTEGER NOT NULL DEFAULT 5,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    run_after_ms INTEGER NOT NULL DEFAULT 0,
+    lease_owner TEXT,
+    lease_until_ms INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_crawl_tasks_status ON crawl_tasks(status, priority, run_after_ms);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS thread_fts USING fts5(
     title_tokens,
@@ -281,10 +382,55 @@ class SQLiteStorageAdapter:
             ).fetchone()[0]
         )
 
+    def _ensure_channel_columns(self) -> None:
+        cols = {str(r[1]) for r in self._conn.execute("PRAGMA table_info(channels)").fetchall()}
+        migrations = (
+            ("guild_name", "ALTER TABLE channels ADD COLUMN guild_name TEXT NOT NULL DEFAULT ''"),
+            ("parent_id", "ALTER TABLE channels ADD COLUMN parent_id TEXT"),
+            ("category_name", "ALTER TABLE channels ADD COLUMN category_name TEXT NOT NULL DEFAULT ''"),
+            ("position", "ALTER TABLE channels ADD COLUMN position INTEGER NOT NULL DEFAULT 0"),
+            ("is_whitelisted", "ALTER TABLE channels ADD COLUMN is_whitelisted INTEGER NOT NULL DEFAULT 0"),
+        )
+        for col, ddl in migrations:
+            if col not in cols:
+                self._conn.execute(ddl)
+
+    def _seed_record_types(self) -> None:
+        entries = default_record_type_entries()
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            for e in entries:
+                self._conn.execute(
+                    """
+                    INSERT OR IGNORE INTO record_types (
+                        code, category, label_zh, label_en, severity, retryable,
+                        description, schema_hint_json, auto_registered, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        e.code,
+                        e.category,
+                        e.label_zh,
+                        e.label_en,
+                        e.severity,
+                        int(e.retryable),
+                        e.description,
+                        json.dumps(e.schema_hint, ensure_ascii=False),
+                        int(e.auto_registered),
+                        e.created_at,
+                    ),
+                )
+            self._conn.execute("COMMIT")
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
+
     def migrate(self) -> None:
         if self.read_only:
             raise RuntimeError("Cannot migrate a read-only SQLite connection")
         self._conn.executescript(_SCHEMA_SQL)
+        self._ensure_channel_columns()
+        self._seed_record_types()
 
     def health(self) -> dict[str, Any]:
         counts = {}
@@ -318,6 +464,42 @@ class SQLiteStorageAdapter:
             "counts": counts,
         }
 
+    def upsert_guild(self, guild: GuildRecord) -> None:
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._conn.execute(
+                """
+                INSERT INTO guilds (guild_id, name, icon_url, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(guild_id) DO UPDATE SET
+                    name = CASE WHEN excluded.name != '' THEN excluded.name ELSE guilds.name END,
+                    icon_url = COALESCE(excluded.icon_url, guilds.icon_url),
+                    updated_at = excluded.updated_at
+                """,
+                (guild.guild_id, guild.name, guild.icon_url, guild.updated_at or utc_now_iso()),
+            )
+            self._conn.execute("COMMIT")
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
+
+    def list_guilds(self) -> list[GuildRecord]:
+        row = self._conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='guilds'"
+        ).fetchone()
+        if not row:
+            return []
+        rows = self._conn.execute("SELECT * FROM guilds ORDER BY name ASC, guild_id ASC").fetchall()
+        return [
+            GuildRecord(
+                guild_id=str(r["guild_id"]),
+                name=str(r["name"] or ""),
+                icon_url=r["icon_url"],
+                updated_at=str(r["updated_at"] or ""),
+            )
+            for r in rows
+        ]
+
     def upsert_channel(self, channel: ChannelRecord) -> None:
         tags_json = json.dumps([t.model_dump() for t in channel.available_tags], ensure_ascii=False)
         self._conn.execute("BEGIN IMMEDIATE")
@@ -325,13 +507,20 @@ class SQLiteStorageAdapter:
             self._conn.execute(
                 """
                 INSERT INTO channels (
-                    channel_id, guild_id, name, kind, available_tags_json,
+                    channel_id, guild_id, guild_name, name, kind,
+                    parent_id, category_name, position, is_whitelisted,
+                    available_tags_json,
                     active_cursor, archive_before_ts, last_discovered_at, last_reconciled_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(channel_id) DO UPDATE SET
                     guild_id = CASE WHEN excluded.guild_id != '' THEN excluded.guild_id ELSE channels.guild_id END,
+                    guild_name = CASE WHEN excluded.guild_name != '' THEN excluded.guild_name ELSE channels.guild_name END,
                     name = CASE WHEN excluded.name != '' THEN excluded.name ELSE channels.name END,
                     kind = excluded.kind,
+                    parent_id = COALESCE(excluded.parent_id, channels.parent_id),
+                    category_name = CASE WHEN excluded.category_name != '' THEN excluded.category_name ELSE channels.category_name END,
+                    position = CASE WHEN excluded.position != 0 THEN excluded.position ELSE channels.position END,
+                    is_whitelisted = CASE WHEN excluded.is_whitelisted != 0 THEN excluded.is_whitelisted ELSE channels.is_whitelisted END,
                     available_tags_json = CASE WHEN excluded.available_tags_json != '[]' THEN excluded.available_tags_json ELSE channels.available_tags_json END,
                     active_cursor = COALESCE(excluded.active_cursor, channels.active_cursor),
                     archive_before_ts = COALESCE(excluded.archive_before_ts, channels.archive_before_ts),
@@ -341,8 +530,13 @@ class SQLiteStorageAdapter:
                 (
                     channel.channel_id,
                     channel.guild_id,
+                    channel.guild_name,
                     channel.name,
                     channel.kind,
+                    channel.parent_id,
+                    channel.category_name,
+                    int(channel.position),
+                    int(channel.is_whitelisted),
                     tags_json,
                     channel.active_cursor,
                     channel.archive_before_ts,
@@ -363,26 +557,43 @@ class SQLiteStorageAdapter:
             self._conn.execute("ROLLBACK")
             raise
 
-    def list_channels(self, guild_id: str | None = None) -> list[ChannelRecord]:
+    def list_channels(
+        self,
+        guild_id: str | None = None,
+        *,
+        whitelist_ids: set[str] | None = None,
+        include_unlisted: bool = True,
+    ) -> list[ChannelRecord]:
         if guild_id:
             rows = self._conn.execute(
-                "SELECT * FROM channels WHERE guild_id = ? ORDER BY name ASC, channel_id ASC",
+                "SELECT * FROM channels WHERE guild_id = ? ORDER BY position ASC, name ASC, channel_id ASC",
                 (guild_id,),
             ).fetchall()
         else:
             rows = self._conn.execute(
-                "SELECT * FROM channels ORDER BY name ASC, channel_id ASC"
+                "SELECT * FROM channels ORDER BY guild_id ASC, position ASC, name ASC, channel_id ASC"
             ).fetchall()
         out: list[ChannelRecord] = []
+        wl = {str(x) for x in whitelist_ids} if whitelist_ids else set()
         for r in rows:
+            cid = str(r["channel_id"])
+            keys = set(r.keys())
+            if wl and not include_unlisted and cid not in wl:
+                continue
             raw_tags = json.loads(r["available_tags_json"] or "[]")
             tags = [TagRecord.model_validate(t) for t in raw_tags]
+            is_wl = (cid in wl) if wl else bool(r["is_whitelisted"] if "is_whitelisted" in keys else 0)
             out.append(
                 ChannelRecord(
-                    channel_id=str(r["channel_id"]),
+                    channel_id=cid,
                     guild_id=str(r["guild_id"] or ""),
+                    guild_name=str(r["guild_name"] or "") if "guild_name" in keys else "",
                     name=str(r["name"] or ""),
                     kind=str(r["kind"] or "forum"),
+                    parent_id=r["parent_id"] if "parent_id" in keys else None,
+                    category_name=str(r["category_name"] or "") if "category_name" in keys else "",
+                    position=int(r["position"] or 0) if "position" in keys else 0,
+                    is_whitelisted=is_wl,
                     available_tags=tags,
                     active_cursor=r["active_cursor"],
                     archive_before_ts=r["archive_before_ts"],
@@ -391,6 +602,18 @@ class SQLiteStorageAdapter:
                 )
             )
         return out
+
+    def sync_whitelist_flags(self, whitelist_ids: Sequence[str]) -> None:
+        wl = [str(x).strip() for x in whitelist_ids if str(x).strip()]
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._conn.execute("UPDATE channels SET is_whitelisted = 0")
+            for cid in wl:
+                self._conn.execute("UPDATE channels SET is_whitelisted = 1 WHERE channel_id = ?", (cid,))
+            self._conn.execute("COMMIT")
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
 
     def get_author(self, author_id: str, now_iso: str | None = None) -> AuthorRecord | None:
         row = self._conn.execute(
@@ -801,6 +1024,425 @@ class SQLiteStorageAdapter:
         except Exception:
             self._conn.execute("ROLLBACK")
             raise
+
+
+    def ensure_record_type(
+        self,
+        raw_code: str,
+        *,
+        category: str = "system",
+        label_zh: str = "",
+        label_en: str = "",
+        severity: str = "info",
+        retryable: bool = False,
+        description: str = "",
+        worker_id: str = "",
+        run_id: str = "",
+    ) -> tuple[RecordTypeEntry, bool]:
+        code = normalize_type_code(raw_code)
+        row = self._conn.execute("SELECT * FROM record_types WHERE code = ?", (code,)).fetchone()
+        if row:
+            return (
+                RecordTypeEntry(
+                    code=str(row["code"]),
+                    category=row["category"],
+                    label_zh=str(row["label_zh"] or ""),
+                    label_en=str(row["label_en"] or ""),
+                    severity=row["severity"],
+                    retryable=bool(row["retryable"]),
+                    description=str(row["description"] or ""),
+                    schema_hint=json.loads(row["schema_hint_json"] or "{}"),
+                    auto_registered=bool(row["auto_registered"]),
+                    created_at=str(row["created_at"] or ""),
+                ),
+                False,
+            )
+        entry = make_auto_record_type(
+            code,
+            category=category,
+            label_zh=label_zh,
+            label_en=label_en,
+            severity=severity,
+            retryable=retryable,
+            description=description,
+        )
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO record_types (
+                    code, category, label_zh, label_en, severity, retryable,
+                    description, schema_hint_json, auto_registered, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                """,
+                (
+                    entry.code,
+                    entry.category,
+                    entry.label_zh,
+                    entry.label_en,
+                    entry.severity,
+                    int(entry.retryable),
+                    entry.description,
+                    json.dumps(entry.schema_hint, ensure_ascii=False),
+                    entry.created_at,
+                ),
+            )
+            if entry.code != "RECORD_TYPE_AUTO_ADDED":
+                self._conn.execute(
+                    """
+                    INSERT INTO crawl_events (
+                        event_id, ts_iso, run_id, worker_id, scope, entity_type, target_id,
+                        guild_id, channel_id, type_code, status, detail_json, message
+                    ) VALUES (?, ?, ?, ?, 'registry', 'sync', ?, '', '', 'RECORD_TYPE_AUTO_ADDED', 'ok', ?, ?)
+                    """,
+                    (
+                        f"evt-{uuid.uuid4().hex[:16]}",
+                        entry.created_at,
+                        run_id,
+                        worker_id,
+                        entry.code,
+                        json.dumps({"category": entry.category, "severity": entry.severity}, ensure_ascii=False),
+                        f"Auto-registered record type {entry.code}",
+                    ),
+                )
+            self._conn.execute("COMMIT")
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
+        return entry, True
+
+    def list_record_types(self, category: str | None = None) -> list[RecordTypeEntry]:
+        if category:
+            rows = self._conn.execute(
+                "SELECT * FROM record_types WHERE category = ? ORDER BY code ASC", (category,)
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM record_types ORDER BY category ASC, code ASC"
+            ).fetchall()
+        return [
+            RecordTypeEntry(
+                code=str(r["code"]),
+                category=r["category"],
+                label_zh=str(r["label_zh"] or ""),
+                label_en=str(r["label_en"] or ""),
+                severity=r["severity"],
+                retryable=bool(r["retryable"]),
+                description=str(r["description"] or ""),
+                schema_hint=json.loads(r["schema_hint_json"] or "{}"),
+                auto_registered=bool(r["auto_registered"]),
+                created_at=str(r["created_at"] or ""),
+            )
+            for r in rows
+        ]
+
+    def record_event(
+        self,
+        event: CrawlEventRecord,
+        *,
+        auto_category: str = "system",
+        auto_label_zh: str = "",
+        auto_label_en: str = "",
+        auto_severity: str = "info",
+        auto_description: str = "",
+    ) -> CrawlEventRecord:
+        code = normalize_type_code(event.type_code)
+        self.ensure_record_type(
+            code,
+            category=auto_category,
+            label_zh=auto_label_zh,
+            label_en=auto_label_en,
+            severity=auto_severity,
+            description=auto_description,
+            worker_id=event.worker_id,
+            run_id=event.run_id,
+        )
+        eid = event.event_id or f"evt-{uuid.uuid4().hex[:16]}"
+        ts = event.ts_iso or utc_now_iso()
+        stored = event.model_copy(update={"event_id": eid, "ts_iso": ts, "type_code": code})
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._conn.execute(
+                """
+                INSERT OR REPLACE INTO crawl_events (
+                    event_id, ts_iso, run_id, worker_id, scope, entity_type, target_id,
+                    guild_id, channel_id, type_code, status, http_status, retry_after_s,
+                    duration_ms, counts_json, detail_json, message
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    stored.event_id,
+                    stored.ts_iso,
+                    stored.run_id,
+                    stored.worker_id,
+                    stored.scope,
+                    stored.entity_type,
+                    stored.target_id,
+                    stored.guild_id,
+                    stored.channel_id,
+                    stored.type_code,
+                    stored.status,
+                    stored.http_status,
+                    stored.retry_after_s,
+                    stored.duration_ms,
+                    json.dumps(stored.counts, ensure_ascii=False),
+                    json.dumps(stored.detail, ensure_ascii=False),
+                    stored.message,
+                ),
+            )
+            self._conn.execute("COMMIT")
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
+        return stored
+
+    def list_crawl_events(
+        self,
+        *,
+        limit: int = 100,
+        type_code: str | None = None,
+        target_id: str | None = None,
+        since_ts: str | None = None,
+    ) -> list[CrawlEventRecord]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if type_code:
+            clauses.append("type_code = ?")
+            params.append(normalize_type_code(type_code))
+        if target_id:
+            clauses.append("target_id = ?")
+            params.append(str(target_id))
+        if since_ts:
+            clauses.append("ts_iso > ?")
+            params.append(str(since_ts))
+        where = "WHERE " + " AND ".join(clauses) if clauses else ""
+        lim = max(1, min(1000, int(limit)))
+        params.append(lim)
+        rows = self._conn.execute(
+            f"SELECT * FROM crawl_events {where} ORDER BY ts_iso DESC LIMIT ?",
+            params,
+        ).fetchall()
+        return [
+            CrawlEventRecord(
+                event_id=str(r["event_id"]),
+                ts_iso=str(r["ts_iso"]),
+                run_id=str(r["run_id"] or ""),
+                worker_id=str(r["worker_id"] or ""),
+                scope=str(r["scope"] or ""),
+                entity_type=r["entity_type"],
+                target_id=str(r["target_id"] or ""),
+                guild_id=str(r["guild_id"] or ""),
+                channel_id=str(r["channel_id"] or ""),
+                type_code=str(r["type_code"]),
+                status=r["status"],
+                http_status=r["http_status"],
+                retry_after_s=r["retry_after_s"],
+                duration_ms=r["duration_ms"],
+                counts=json.loads(r["counts_json"] or "{}"),
+                detail=json.loads(r["detail_json"] or "{}"),
+                message=str(r["message"] or ""),
+            )
+            for r in rows
+        ]
+
+    def get_crawl_index(self, thread_id: str) -> ThreadCrawlIndex | None:
+        row = self._conn.execute(
+            "SELECT * FROM thread_crawl_index WHERE thread_id = ?", (str(thread_id),)
+        ).fetchone()
+        if not row:
+            return None
+        return ThreadCrawlIndex(
+            thread_id=str(row["thread_id"]),
+            guild_id=str(row["guild_id"] or ""),
+            channel_id=str(row["channel_id"] or ""),
+            coverage_level=row["coverage_level"],
+            last_seen_msg_id=str(row["last_seen_msg_id"] or ""),
+            last_message_id_remote=str(row["last_message_id_remote"] or ""),
+            op_count=int(row["op_count"] or 0),
+            pin_count=int(row["pin_count"] or 0),
+            bot_count=int(row["bot_count"] or 0),
+            linked_count=int(row["linked_count"] or 0),
+            other_skipped=int(row["other_skipped"] or 0),
+            access_state=row["access_state"],
+            protection_flags=json.loads(row["protection_flags_json"] or "[]"),
+            last_event_code=str(row["last_event_code"] or ""),
+            source_node=str(row["source_node"] or ""),
+            updated_at=str(row["updated_at"] or ""),
+        )
+
+    def upsert_crawl_index(self, index: ThreadCrawlIndex) -> ThreadCrawlIndex:
+        existing = self.get_crawl_index(index.thread_id)
+        merged_dict = merge_crawl_index(
+            existing.model_dump() if existing else None,
+            index.model_dump(),
+        )
+        merged = ThreadCrawlIndex.model_validate(merged_dict)
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._conn.execute(
+                """
+                INSERT INTO thread_crawl_index (
+                    thread_id, guild_id, channel_id, coverage_level,
+                    last_seen_msg_id, last_message_id_remote,
+                    op_count, pin_count, bot_count, linked_count, other_skipped,
+                    access_state, protection_flags_json, last_event_code, source_node, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(thread_id) DO UPDATE SET
+                    guild_id = excluded.guild_id,
+                    channel_id = excluded.channel_id,
+                    coverage_level = excluded.coverage_level,
+                    last_seen_msg_id = excluded.last_seen_msg_id,
+                    last_message_id_remote = excluded.last_message_id_remote,
+                    op_count = excluded.op_count,
+                    pin_count = excluded.pin_count,
+                    bot_count = excluded.bot_count,
+                    linked_count = excluded.linked_count,
+                    other_skipped = excluded.other_skipped,
+                    access_state = excluded.access_state,
+                    protection_flags_json = excluded.protection_flags_json,
+                    last_event_code = excluded.last_event_code,
+                    source_node = excluded.source_node,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    merged.thread_id,
+                    merged.guild_id,
+                    merged.channel_id,
+                    merged.coverage_level,
+                    merged.last_seen_msg_id,
+                    merged.last_message_id_remote,
+                    merged.op_count,
+                    merged.pin_count,
+                    merged.bot_count,
+                    merged.linked_count,
+                    merged.other_skipped,
+                    merged.access_state,
+                    json.dumps(merged.protection_flags, ensure_ascii=False),
+                    merged.last_event_code,
+                    merged.source_node,
+                    merged.updated_at,
+                ),
+            )
+            self._conn.execute("COMMIT")
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
+        return merged
+
+    def list_crawl_index(
+        self,
+        *,
+        since_updated_at: str | None = None,
+        limit: int = 500,
+    ) -> list[ThreadCrawlIndex]:
+        lim = max(1, min(5000, int(limit)))
+        if since_updated_at:
+            rows = self._conn.execute(
+                "SELECT * FROM thread_crawl_index WHERE updated_at > ? ORDER BY updated_at ASC LIMIT ?",
+                (since_updated_at, lim),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM thread_crawl_index ORDER BY updated_at DESC LIMIT ?",
+                (lim,),
+            ).fetchall()
+        return [
+            ThreadCrawlIndex(
+                thread_id=str(r["thread_id"]),
+                guild_id=str(r["guild_id"] or ""),
+                channel_id=str(r["channel_id"] or ""),
+                coverage_level=r["coverage_level"],
+                last_seen_msg_id=str(r["last_seen_msg_id"] or ""),
+                last_message_id_remote=str(r["last_message_id_remote"] or ""),
+                op_count=int(r["op_count"] or 0),
+                pin_count=int(r["pin_count"] or 0),
+                bot_count=int(r["bot_count"] or 0),
+                linked_count=int(r["linked_count"] or 0),
+                other_skipped=int(r["other_skipped"] or 0),
+                access_state=r["access_state"],
+                protection_flags=json.loads(r["protection_flags_json"] or "[]"),
+                last_event_code=str(r["last_event_code"] or ""),
+                source_node=str(r["source_node"] or ""),
+                updated_at=str(r["updated_at"] or ""),
+            )
+            for r in rows
+        ]
+
+    def enqueue_crawl_task(self, task: CrawlTaskRecord) -> bool:
+        now = utc_now_iso()
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            cur = self._conn.execute(
+                """
+                INSERT OR IGNORE INTO crawl_tasks (
+                    task_id, dedupe_key, task_kind, thread_id, channel_id, guild_id,
+                    priority, status, attempts, run_after_ms, lease_owner, lease_until_ms,
+                    last_error, payload_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    task.task_id,
+                    task.dedupe_key,
+                    task.task_kind,
+                    task.thread_id,
+                    task.channel_id,
+                    task.guild_id,
+                    int(task.priority),
+                    task.status,
+                    int(task.attempts),
+                    int(task.run_after_ms),
+                    task.lease_owner,
+                    int(task.lease_until_ms),
+                    task.last_error,
+                    json.dumps(task.payload, ensure_ascii=False),
+                    task.created_at or now,
+                    task.updated_at or now,
+                ),
+            )
+            self._conn.execute("COMMIT")
+            return cur.rowcount > 0
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
+
+    def list_threads_updated_since(
+        self,
+        *,
+        since_updated_at: str = "",
+        limit: int = 200,
+    ) -> list[ThreadRecord]:
+        lim = max(1, min(1000, int(limit)))
+        if since_updated_at:
+            rows = self._conn.execute(
+                "SELECT * FROM threads WHERE updated_at > ? ORDER BY updated_at ASC LIMIT ?",
+                (since_updated_at, lim),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM threads ORDER BY updated_at DESC LIMIT ?",
+                (lim,),
+            ).fetchall()
+        return [_row_to_thread(self._conn, r) for r in rows]
+
+    def list_authors_by_ids(self, author_ids: Sequence[str]) -> list[AuthorRecord]:
+        ids = sorted({str(x).strip() for x in author_ids if str(x).strip()})
+        if not ids:
+            return []
+        ph = ",".join("?" for _ in ids)
+        rows = self._conn.execute(f"SELECT * FROM authors WHERE author_id IN ({ph})", ids).fetchall()
+        return [
+            AuthorRecord(
+                author_id=str(r["author_id"]),
+                name=str(r["name"] or ""),
+                global_name=r["global_name"],
+                display_name=str(r["display_name"] or ""),
+                avatar_url=r["avatar_url"],
+                is_negative_cached=bool(r["is_negative_cached"]),
+                fetched_at=str(r["fetched_at"] or ""),
+                expires_at=r["expires_at"],
+            )
+            for r in rows
+        ]
 
     def close(self) -> None:
         self._conn.close()

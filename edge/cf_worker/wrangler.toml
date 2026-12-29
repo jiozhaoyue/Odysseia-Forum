@@ -1,6 +1,7 @@
 name = "odysseia-indexer"
 main = "src/index.js"
 compatibility_date = "2025-05-01"
+workers_dev = true
 
 routes = [
   { pattern = "odysseia-indexer.zhaoyuecst.us.ci", custom_domain = true }

@@ -36,6 +36,7 @@ import {
   asStrList,
 } from "./helpers.js";
 import { sendAlertWebhook } from "./alerts.js";
+import { ensureMirrorSchema, handleMirrorCoverageCheck, handleMirrorPull, handleMirrorPush, handleTasksAck, handleTasksClaim, syncGuildChannelsFromDiscord } from "./mirror.js";
 import { loadSyncConfig, runScheduledIndexSync, saveSyncConfig } from "./sync.js";
 
 function isAdmin(principal) {
@@ -204,6 +205,15 @@ async function getDiscordAccessCached(env, userId) {
 }
 
 async function authenticate(request, env) {
+  const syncServiceToken = String(env.SYNC_SERVICE_TOKEN || "").trim();
+  if (syncServiceToken) {
+    const authHdr = request.headers.get("Authorization") || "";
+    const candidate = (authHdr.toLowerCase().startsWith("bearer ") ? authHdr.slice(7).trim() : "")
+      || (request.headers.get("X-API-Key") || "").trim();
+    if (candidate && timingSafeEqual(candidate, syncServiceToken)) {
+      return { subject: "sync-worker", provider: "service_token", display_name: "Mirror Worker", roles: ["admin", "sync"] };
+    }
+  }
   const mode = env.AUTH_MODE || "cf_access";
 
   if (mode === "cf_access") {
@@ -270,7 +280,7 @@ function applyDateClause(where, params, col, rawVal, isEnd) {
   }
 }
 
-async function handleSearch(request, env, runtimeCfg) {
+async function handleSearch(request, env, runtimeCfg, principal = null) {
   const q = await request.json();
   const s = runtimeCfg.settings;
   const limit = Math.min(100, Math.max(1, Number(q.limit || s.default_page_size)));
@@ -1163,26 +1173,49 @@ export default {
       }, 200, request, env);
     }
 
+    if (url.pathname === "/v1/meta/guilds" && request.method === "GET") {
+      await ensureMirrorSchema(env.DB);
+      const gRes = await env.DB.prepare("SELECT * FROM guilds ORDER BY name ASC, guild_id ASC").all().catch(() => ({ results: [] }));
+      return jsonResponse(gRes.results || [], 200, request, env);
+    }
+
     if (url.pathname === "/v1/meta/channels" && request.method === "GET") {
+      await ensureMirrorSchema(env.DB);
       const gid = (url.searchParams.get("guild_id") || "").trim();
-      const [chRes, cntRes] = await Promise.all([
+      const includeUnlisted = url.searchParams.get("include_unlisted") === "1" && isAdmin(principal);
+      const wlSet = new Set(runtimeCfg.channel_ids || []);
+      const [chRes, cntRes, gRes] = await Promise.all([
         gid
-          ? env.DB.prepare("SELECT * FROM channels WHERE guild_id = ? ORDER BY name ASC, channel_id ASC").bind(gid).all()
-          : env.DB.prepare("SELECT * FROM channels ORDER BY name ASC, channel_id ASC").all(),
+          ? env.DB.prepare("SELECT * FROM channels WHERE guild_id = ? ORDER BY position ASC, name ASC, channel_id ASC").bind(gid).all()
+          : env.DB.prepare("SELECT * FROM channels ORDER BY guild_id ASC, position ASC, name ASC, channel_id ASC").all(),
         env.DB.prepare("SELECT channel_id, COUNT(*) AS cnt FROM threads WHERE is_deleted = 0 GROUP BY channel_id").all(),
+        env.DB.prepare("SELECT guild_id, name, icon_url FROM guilds").all().catch(() => ({ results: [] })),
       ]);
       const counts = new Map((cntRes.results || []).map((r) => [String(r.channel_id), Number(r.cnt || 0)]));
-      const channels = (chRes.results || []).map((r) => ({
-        channel_id: String(r.channel_id),
-        guild_id: String(r.guild_id || ""),
-        name: String(r.name || ""),
-        kind: String(r.kind || "forum"),
-        available_tags: safeJsonParse(r.available_tags_json, []),
-        thread_count: counts.get(String(r.channel_id)) || 0,
-        archive_before_ts: r.archive_before_ts || null,
-        last_discovered_at: r.last_discovered_at || null,
-        last_reconciled_at: r.last_reconciled_at || null,
-      }));
+      const guildMap = new Map((gRes.results || []).map((g) => [String(g.guild_id), g]));
+      const channels = (chRes.results || [])
+        .filter((r) => !wlSet.size || includeUnlisted || wlSet.has(String(r.channel_id)))
+        .map((r) => {
+          const cid = String(r.channel_id);
+          const gObj = guildMap.get(String(r.guild_id || ""));
+          return {
+            channel_id: cid,
+            guild_id: String(r.guild_id || ""),
+            guild_name: String(r.guild_name || gObj?.name || ""),
+            guild_icon_url: gObj?.icon_url || null,
+            name: String(r.name || ""),
+            kind: String(r.kind || "forum"),
+            parent_id: r.parent_id || null,
+            category_name: String(r.category_name || ""),
+            position: Number(r.position || 0),
+            is_whitelisted: wlSet.size ? wlSet.has(cid) : Boolean(r.is_whitelisted),
+            available_tags: safeJsonParse(r.available_tags_json, []),
+            thread_count: counts.get(cid) || 0,
+            archive_before_ts: r.archive_before_ts || null,
+            last_discovered_at: r.last_discovered_at || null,
+            last_reconciled_at: r.last_reconciled_at || null,
+          };
+        });
       return jsonResponse(channels, 200, request, env);
     }
 
@@ -1211,6 +1244,61 @@ export default {
       if (!isAdmin(principal)) return jsonResponse({ detail: "Admin privilege required" }, 403, request, env);
       const force = url.searchParams.get("force") !== "0";
       return jsonResponse(await runScheduledIndexSync(env, { force }), 200, request, env);
+    }
+
+    if (url.pathname === "/v1/sync/mirror/coverage-check" && request.method === "POST") {
+      if (!isAdmin(principal)) return jsonResponse({ detail: "Admin privilege required" }, 403, request, env);
+      return jsonResponse(await handleMirrorCoverageCheck(env, await request.json()), 200, request, env);
+    }
+
+    if (url.pathname === "/v1/sync/mirror/pull" && request.method === "POST") {
+      if (!isAdmin(principal)) return jsonResponse({ detail: "Admin privilege required" }, 403, request, env);
+      return jsonResponse(await handleMirrorPull(env, await request.json()), 200, request, env);
+    }
+
+    if (url.pathname === "/v1/sync/mirror/push" && request.method === "POST") {
+      if (!isAdmin(principal)) return jsonResponse({ detail: "Admin privilege required" }, 403, request, env);
+      return jsonResponse(await handleMirrorPush(env, await request.json(), 5000), 200, request, env);
+    }
+
+    if (url.pathname === "/v1/sync/tasks/claim" && request.method === "POST") {
+      if (!isAdmin(principal)) return jsonResponse({ detail: "Admin privilege required" }, 403, request, env);
+      return jsonResponse(await handleTasksClaim(env, await request.json()), 200, request, env);
+    }
+
+    if (url.pathname === "/v1/sync/tasks/ack" && request.method === "POST") {
+      if (!isAdmin(principal)) return jsonResponse({ detail: "Admin privilege required" }, 403, request, env);
+      return jsonResponse(await handleTasksAck(env, await request.json()), 200, request, env);
+    }
+
+    if (url.pathname === "/v1/admin/channels/sync" && request.method === "POST") {
+      if (!isAdmin(principal)) return jsonResponse({ detail: "Admin privilege required" }, 403, request, env);
+      const token = String(env.DISCORD_TOKEN || env.DISCORD_BOT_TOKEN || "").trim();
+      if (!token) return jsonResponse({ detail: "DISCORD_TOKEN not configured" }, 400, request, env);
+      const authHeader = runtimeCfg.auth_prefix ? `${runtimeCfg.auth_prefix} ${token}` : token;
+      const out = await syncGuildChannelsFromDiscord(env, runtimeCfg.guild_ids, runtimeCfg.channel_ids, {
+        apiBase: runtimeCfg.settings.api_base,
+        headers: { Authorization: authHeader, "User-Agent": runtimeCfg.settings.user_agent },
+      });
+      return jsonResponse(out, 200, request, env);
+    }
+
+    if (url.pathname === "/v1/admin/record-types" && request.method === "GET") {
+      if (!isAdmin(principal)) return jsonResponse({ detail: "Admin privilege required" }, 403, request, env);
+      await ensureMirrorSchema(env.DB);
+      const rows = await env.DB.prepare("SELECT * FROM record_types ORDER BY category ASC, code ASC").all().catch(() => ({ results: [] }));
+      return jsonResponse({ items: rows.results || [] }, 200, request, env);
+    }
+
+    if (url.pathname === "/v1/admin/crawl-events" && request.method === "GET") {
+      if (!isAdmin(principal)) return jsonResponse({ detail: "Admin privilege required" }, 403, request, env);
+      await ensureMirrorSchema(env.DB);
+      const limit = Math.max(1, Math.min(200, Number(url.searchParams.get("limit") || 50)));
+      const typeCode = (url.searchParams.get("type_code") || "").trim();
+      const rows = typeCode
+        ? await env.DB.prepare("SELECT * FROM crawl_events_summary WHERE type_code = ? ORDER BY ts_iso DESC LIMIT ?").bind(typeCode, limit).all().catch(() => ({ results: [] }))
+        : await env.DB.prepare("SELECT * FROM crawl_events_summary ORDER BY ts_iso DESC LIMIT ?").bind(limit).all().catch(() => ({ results: [] }));
+      return jsonResponse({ items: rows.results || [] }, 200, request, env);
     }
 
     if (url.pathname === "/v1/admin/status" && request.method === "GET") {
@@ -1282,7 +1370,7 @@ export default {
     }
 
     if (url.pathname === "/v1/search" && request.method === "POST") {
-      return handleSearch(request, env, runtimeCfg);
+      return handleSearch(request, env, runtimeCfg, principal);
     }
 
     const archiveRes = await handleArchiveRoutes(url, request, env);

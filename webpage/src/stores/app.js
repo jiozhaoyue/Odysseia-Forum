@@ -3,6 +3,7 @@ import { ref, computed, watch } from 'vue'
 import {
   searchPosts,
   getRuntimeConfig,
+  getGuilds,
   getChannels,
   getTags,
   getFollows,
@@ -29,6 +30,7 @@ export const useAppStore = defineStore('app', () => {
   // View state
   const view = ref('search')
   const channelId = ref(null)
+  const guilds = ref([])
   const channels = ref([])
   const sidebarOpen = ref(false)
 
@@ -725,12 +727,62 @@ export const useAppStore = defineStore('app', () => {
     }
   }
 
+  const channelTree = computed(() => {
+    const guildMap = new Map()
+    for (const g of guilds.value) {
+      guildMap.set(String(g.guild_id), {
+        guild_id: String(g.guild_id),
+        name: g.name || String(g.guild_id),
+        icon_url: g.icon_url || '',
+        categories: new Map(),
+      })
+    }
+    for (const ch of channels.value) {
+      const gid = String(ch.guild_id || 'default')
+      if (!guildMap.has(gid)) {
+        guildMap.set(gid, {
+          guild_id: gid,
+          name: ch.guild_name || (gid === 'default' ? '已索引频道' : gid),
+          icon_url: '',
+          categories: new Map(),
+        })
+      }
+      const gEntry = guildMap.get(gid)
+      if ((!gEntry.name || gEntry.name === gid) && ch.guild_name) {
+        gEntry.name = ch.guild_name
+      }
+      const catKey = ch.category_name || '频道'
+      if (!gEntry.categories.has(catKey)) {
+        gEntry.categories.set(catKey, [])
+      }
+      gEntry.categories.get(catKey).push(ch)
+    }
+    const out = []
+    for (const g of guildMap.values()) {
+      const cats = []
+      for (const [catName, list] of g.categories.entries()) {
+        list.sort((a, b) => (a.position - b.position) || a.name.localeCompare(b.name, 'zh-CN'))
+        cats.push({ name: catName, channels: list })
+      }
+      if (cats.length) out.push({ guild_id: g.guild_id, name: g.name, icon_url: g.icon_url, categories: cats })
+    }
+    return out
+  })
+
   async function loadChannels() {
-    const data = await getChannels()
+    const [guildData, data] = await Promise.all([getGuilds(), getChannels()])
+    if (Array.isArray(guildData)) {
+      guilds.value = guildData
+    }
     if (Array.isArray(data)) {
       channels.value = data.map((c) => ({
         id: String(c.channel_id ?? c.id),
         guild_id: String(c.guild_id || ''),
+        guild_name: String(c.guild_name || ''),
+        parent_id: c.parent_id ? String(c.parent_id) : '',
+        category_name: String(c.category_name || ''),
+        position: Number(c.position || 0),
+        is_whitelisted: Boolean(c.is_whitelisted ?? true),
         name: c.name || String(c.channel_id ?? c.id),
         tags: Array.isArray(c.available_tags) ? c.available_tags : [],
         thread_count: Number(c.thread_count || 0),
@@ -747,7 +799,7 @@ export const useAppStore = defineStore('app', () => {
 
   return {
     runtimeConfig, siteTitle, defaultPageSize,
-    view, channelId, channels, sidebarOpen,
+    view, channelId, guilds, channels, channelTree, sidebarOpen,
     query, dateStart, dateEnd, activeStart, activeEnd,
     reactionMin, reactionMax, sortMethod, sortOrder,
     advancedFilterVisible, hasAdvancedFilters,

@@ -1,9 +1,18 @@
 {
-  "url": "http://127.0.0.1:18765",
-  "timestamp": "2026-12-29T05:35:09.784Z",
+  "url": "http://127.0.0.1:18768",
+  "timestamp": "2026-12-29T06:56:12.492Z",
   "consoleErrors": [],
   "httpErrors": [],
-  "externalRequests": [],
+  "externalRequests": [
+    "https://cdn.discordapp.com/icons/1380075940285124724/a_20a2ca4b89eb95533162fbb51eae29fe.gif?size=128",
+    "https://cdn.discordapp.com/icons/1134557553011998840/a_68c84622d078cb1fcc7b257b760fd1aa.gif?size=128",
+    "https://cdn.discordapp.com/icons/1380075940285124724/a_20a2ca4b89eb95533162fbb51eae29fe.gif?size=128",
+    "https://cdn.discordapp.com/icons/1134557553011998840/a_68c84622d078cb1fcc7b257b760fd1aa.gif?size=128",
+    "https://cdn.discordapp.com/icons/1380075940285124724/a_20a2ca4b89eb95533162fbb51eae29fe.gif?size=128",
+    "https://cdn.discordapp.com/icons/1134557553011998840/a_68c84622d078cb1fcc7b257b760fd1aa.gif?size=128",
+    "https://cdn.discordapp.com/icons/1380075940285124724/a_20a2ca4b89eb95533162fbb51eae29fe.gif?size=128",
+    "https://cdn.discordapp.com/icons/1134557553011998840/a_68c84622d078cb1fcc7b257b760fd1aa.gif?size=128"
+  ],
   "checks": [
     {
       "viewport": "desktop-1440",
@@ -16,8 +25,8 @@
       "clipped": [],
       "overlapCount": 0,
       "overlaps": [],
-      "cards": 8,
-      "textLen": 683
+      "cards": 24,
+      "textLen": 22167
     },
     {
       "viewport": "desktop-1440",
@@ -30,8 +39,8 @@
       "clipped": [],
       "overlapCount": 0,
       "overlaps": [],
-      "cards": 8,
-      "textLen": 742
+      "cards": 24,
+      "textLen": 23203
     },
     {
       "viewport": "desktop-1440",
@@ -44,8 +53,8 @@
       "clipped": [],
       "overlapCount": 0,
       "overlaps": [],
-      "cards": 8,
-      "textLen": 671
+      "cards": 24,
+      "textLen": 22168
     },
     {
       "viewport": "desktop-1440",
@@ -58,8 +67,8 @@
       "clipped": [],
       "overlapCount": 0,
       "overlaps": [],
-      "cards": 8,
-      "textLen": 731
+      "cards": 24,
+      "textLen": 22228
     },
     {
       "viewport": "desktop-1440",
@@ -73,7 +82,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 166
+      "textLen": 338
     },
     {
       "viewport": "desktop-1440",
@@ -87,7 +96,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 179
+      "textLen": 352
     },
     {
       "viewport": "desktop-1440",
@@ -101,7 +110,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 207
+      "textLen": 378
     },
     {
       "viewport": "desktop-1440",
@@ -115,7 +124,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 317
+      "textLen": 488
     },
     {
       "viewport": "desktop-1440",
@@ -129,7 +138,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 358
+      "textLen": 524
     },
     {
       "viewport": "desktop-1440",
@@ -143,7 +152,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 755
+      "textLen": 378
     },
     {
       "viewport": "laptop-1024",
@@ -156,8 +165,8 @@
       "clipped": [],
       "overlapCount": 0,
       "overlaps": [],
-      "cards": 8,
-      "textLen": 709
+      "cards": 24,
+      "textLen": 22209
     },
     {
       "viewport": "tablet-768",
@@ -170,8 +179,8 @@
       "clipped": [],
       "overlapCount": 0,
       "overlaps": [],
-      "cards": 8,
-      "textLen": 709
+      "cards": 24,
+      "textLen": 22209
     },
     {
       "viewport": "mobile-390",
@@ -184,8 +193,8 @@
       "clipped": [],
       "overlapCount": 0,
       "overlaps": [],
-      "cards": 8,
-      "textLen": 709
+      "cards": 24,
+      "textLen": 22209
     },
     {
       "viewport": "mobile-390",
@@ -198,32 +207,8 @@
       "clipped": [],
       "overlapCount": 0,
       "overlaps": [],
-      "cards": 8,
-      "textLen": 709
-    },
-    {
-      "viewport": "desktop-1440",
-      "state": "member-search",
-      "screenshot": "desktop-1440__member-search.png",
-      "vw": 1440,
-      "scrollWidth": 1440,
-      "overflowX": false,
-      "clippedCount": 0,
-      "clipped": [],
-      "overlapCount": 0,
-      "overlaps": [],
-      "cards": 8,
-      "textLen": 702
-    },
-    {
-      "viewport": "desktop-1440",
-      "state": "member-rbac-hidden",
-      "overflowX": false,
-      "clippedCount": 0,
-      "overlapCount": 0,
-      "overlaps": [],
-      "cards": 0,
-      "textLen": 0
+      "cards": 24,
+      "textLen": 22209
     }
   ]
 }

@@ -777,3 +777,148 @@ class SQLiteArchiveStore:
             "shortlist": [dict(r) for r in shortlist_rows],
             "pins": [dict(r) for r in pins],
         }
+
+
+    def upsert_thread_messages_targeted(
+        self,
+        thread_id: str,
+        channel_id: str,
+        items: list[tuple[dict[str, Any], str]],
+        *,
+        fetched_ms: int | None = None,
+    ) -> int:
+        """Upsert filtered op/pin/bot/linked messages into local thread_messages."""
+        if not items:
+            return 0
+        import time
+        from datetime import datetime
+
+        now_ms = int(fetched_ms or time.time() * 1000)
+
+        def _iso_ms(raw: Any) -> int:
+            if not raw:
+                return 0
+            try:
+                return int(datetime.fromisoformat(str(raw)).timestamp() * 1000)
+            except ValueError:
+                return 0
+
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            written = 0
+            for msg, tag in items:
+                mid = str(msg.get("id") or msg.get("message_id") or "")
+                if not mid:
+                    continue
+                author = msg.get("author") or {}
+                aid = str(msg.get("author_id") or author.get("id") or "")
+                aname = str(author.get("username") or author.get("name") or msg.get("author_name") or "")
+                adisplay = str(author.get("global_name") or aname or msg.get("author_display") or "")
+                is_bot = 1 if (author.get("bot") or msg.get("author_is_bot")) else 0
+                atts = msg.get("attachments") or []
+                embs = msg.get("embeds") or []
+                stks = msg.get("sticker_items") or msg.get("stickers") or []
+                rxns = msg.get("reactions") or []
+                ref = msg.get("message_reference") or {}
+                self._conn.execute(
+                    """
+                    INSERT INTO thread_messages (
+                        message_id, thread_id, channel_id, author_id, author_name, author_display,
+                        author_is_bot, ts_ms, edited_ms, content, attachments_json, embeds_json,
+                        stickers_json, reactions_json, is_pinned, msg_type, ref_message_id, ref_channel_id,
+                        has_attachment, has_embed, raw_json, fetched_ms, is_op, author_tag
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(message_id) DO UPDATE SET
+                        edited_ms = MAX(thread_messages.edited_ms, excluded.edited_ms),
+                        content = CASE WHEN excluded.content != '' THEN excluded.content ELSE thread_messages.content END,
+                        attachments_json = excluded.attachments_json,
+                        embeds_json = excluded.embeds_json,
+                        reactions_json = excluded.reactions_json,
+                        is_pinned = MAX(thread_messages.is_pinned, excluded.is_pinned),
+                        fetched_ms = excluded.fetched_ms,
+                        is_op = MAX(thread_messages.is_op, excluded.is_op),
+                        author_tag = excluded.author_tag
+                    """,
+                    (
+                        mid,
+                        str(thread_id),
+                        str(channel_id),
+                        aid,
+                        aname,
+                        adisplay,
+                        is_bot,
+                        _iso_ms(msg.get("timestamp")),
+                        _iso_ms(msg.get("edited_timestamp")),
+                        str(msg.get("content") or ""),
+                        json.dumps(atts, ensure_ascii=False),
+                        json.dumps(embs, ensure_ascii=False),
+                        json.dumps(stks, ensure_ascii=False),
+                        json.dumps(rxns, ensure_ascii=False),
+                        1 if (tag == "pin" or msg.get("pinned")) else 0,
+                        int(msg.get("type") or 0),
+                        str(ref.get("message_id")) if ref.get("message_id") else None,
+                        str(ref.get("channel_id")) if ref.get("channel_id") else None,
+                        1 if atts else 0,
+                        1 if embs else 0,
+                        json.dumps(msg, ensure_ascii=False),
+                        now_ms,
+                        1 if tag == "op" else 0,
+                        str(tag),
+                    ),
+                )
+                written += 1
+            self._conn.execute("COMMIT")
+            return written
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
+
+    def upsert_thread_pins(self, thread_id: str, pins: list[dict[str, Any]]) -> int:
+        if not pins:
+            return 0
+        import time
+        from datetime import datetime
+
+        now_ms = int(time.time() * 1000)
+
+        def _iso_ms(raw: Any) -> int:
+            if not raw:
+                return 0
+            try:
+                return int(datetime.fromisoformat(str(raw)).timestamp() * 1000)
+            except ValueError:
+                return 0
+
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            written = 0
+            for msg in pins:
+                mid = str(msg.get("id") or msg.get("message_id") or "")
+                if not mid:
+                    continue
+                author = msg.get("author") or {}
+                aname = str(author.get("global_name") or author.get("username") or msg.get("author_name") or "")
+                self._conn.execute(
+                    """
+                    INSERT INTO thread_pins (thread_id, message_id, ts_ms, author_name, content, fetched_ms)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(thread_id, message_id) DO UPDATE SET
+                        author_name = CASE WHEN excluded.author_name != '' THEN excluded.author_name ELSE thread_pins.author_name END,
+                        content = CASE WHEN excluded.content != '' THEN excluded.content ELSE thread_pins.content END,
+                        fetched_ms = excluded.fetched_ms
+                    """,
+                    (
+                        str(thread_id),
+                        mid,
+                        _iso_ms(msg.get("timestamp")),
+                        aname,
+                        str(msg.get("content") or ""),
+                        now_ms,
+                    ),
+                )
+                written += 1
+            self._conn.execute("COMMIT")
+            return written
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise

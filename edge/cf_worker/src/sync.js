@@ -4,12 +4,13 @@
  */
 
 import { classifySyncOutcome, pingHeartbeat, sendAlertWebhook } from "./alerts.js";
+import { compareSnowflakes, coverageRank, enqueueTargetedTask, ensureMirrorSchema, syncGuildChannelsFromDiscord } from "./mirror.js";
 import { DEFAULT_EXEMPTION_MARKERS, asStrList, safeJsonParse, tokenizeQuery } from "./helpers.js";
 
 export const DEFAULT_SYNC_SETTINGS = {
   api_base: "https://discord.com/api/v10",
   user_agent: "OdysseiaIndexer/2.0",
-  site_title: "Odysseia 索引站",
+  site_title: "",
   reconcile_cooldown_hours: 12,
   fetch_starter_message: false,
   max_429_cooldown_minutes: 60,
@@ -418,7 +419,7 @@ export async function upsertThreadFromDiscord(
         rateLimited = true;
         retryAfterMs = await parseRetryAfterMs(msgResp, 60000);
       } else if (msgResp.ok) {
-        starterMsg = await msgResp.json();
+        const rawMsg = await msgResp.json(); starterMsg = Array.isArray(rawMsg) ? (rawMsg.find((m) => String(m?.id || "") === tid) || null) : rawMsg;
       }
     } catch {
       // Non-fatal: retain metadata even if starter fetch fails.
@@ -510,7 +511,7 @@ export async function upsertThreadFromDiscord(
   return { ok: true, rateLimited, retryAfterMs };
 }
 
-export async function runScheduledIndexSync(env, { force = false, fetchImpl = fetch } = {}) {
+export async function runScheduledIndexSync(env, { force = false, syncGuildTree = false, fetchImpl = fetch } = {}) {
   const cfg = await loadSyncConfig(env);
   if (!cfg.enabled && !force) {
     return { skipped: true, reason: "sync_config.enabled is false" };
@@ -558,14 +559,40 @@ export async function runScheduledIndexSync(env, { force = false, fetchImpl = fe
   const checkedChannels = [];
   const errors = [];
   const channelFilterSet = new Set(channelIds);
+  await ensureMirrorSchema(env.DB);
   const baseUpsertOpts = {
     fetchStarterMessage: cfg.settings.fetch_starter_message,
     syncImages: cfg.sync_images,
+    isUserToken,
     headers,
     apiBase,
     timeoutMs,
     fetchImpl,
   };
+  let localHits = 0;
+  let tasksEnqueued = 0;
+  const checkCoverageAndEnqueue = async (th, cid, gid) => {
+    const tid = String(th?.id || "");
+    if (!tid) return false;
+    const remoteLast = String(th?.last_message_id || "");
+    const cov = await env.DB.prepare("SELECT coverage_level, last_seen_msg_id, access_state FROM thread_crawl_index WHERE thread_id = ?").bind(tid).first().catch(() => null);
+    if (cov) {
+      if (cov.access_state === "forbidden_403" || cov.access_state === "deleted_404") {
+        localHits += 1;
+        return true;
+      }
+      if (coverageRank(cov.coverage_level) >= coverageRank("op_pin_full") && (!remoteLast || compareSnowflakes(remoteLast, cov.last_seen_msg_id) <= 0)) {
+        localHits += 1;
+        return true;
+      }
+    }
+    const added = await enqueueTargetedTask(env.DB, { threadId: tid, channelId: cid, guildId: gid, lastMessageId: remoteLast, nowStr });
+    if (added) tasksEnqueued += 1;
+    return false;
+  };
+  if (syncGuildTree && guildIds.length) {
+    await syncGuildChannelsFromDiscord(env, guildIds, channelIds, { fetchImpl, apiBase, headers }).catch(() => {});
+  }
 
   // Select channels up front so both active (User Token fallback) and archived share fair rotation.
   const selected = channelIds.length
@@ -710,8 +737,10 @@ export async function runScheduledIndexSync(env, { force = false, fetchImpl = fe
             const threads = Array.isArray(sData?.threads) ? sData.threads : [];
             const firstMsgMap = indexFirstMessages(sData);
             for (const th of threads) {
+              const covered = await checkCoverageAndEnqueue(th, cid, fallbackGuild);
               const r = await upsertThreadFromDiscord(env, th, cid, fallbackGuild, tagLookup, nowStr, {
                 ...baseUpsertOpts,
+                fetchStarterMessage: covered ? false : baseUpsertOpts.fetchStarterMessage,
                 firstMessage: firstMsgMap.get(String(th.id)) || null,
               });
               if (r.ok) activeSynced += 1;

@@ -62,9 +62,31 @@ export async function getRuntimeConfig() {
   return fetchAPI('/meta/config', 'GET')
 }
 
-export async function getChannels(guildId = '') {
-  const q = guildId ? `?guild_id=${encodeURIComponent(String(guildId))}` : ''
+export async function getGuilds() {
+  return fetchAPI('/meta/guilds', 'GET')
+}
+
+export async function getChannels(guildId = '', includeUnlisted = false) {
+  const params = new URLSearchParams()
+  if (guildId) params.set('guild_id', String(guildId))
+  if (includeUnlisted) params.set('include_unlisted', '1')
+  const q = params.toString() ? `?${params.toString()}` : ''
   return fetchAPI(`/meta/channels${q}`, 'GET')
+}
+
+export async function syncGuildChannels() {
+  return fetchAPI('/admin/channels/sync', 'POST', {})
+}
+
+export async function getRecordTypes(category = '') {
+  const q = category ? `?category=${encodeURIComponent(category)}` : ''
+  return fetchAPI(`/admin/record-types${q}`, 'GET')
+}
+
+export async function getCrawlEvents(limit = 50, typeCode = '') {
+  const params = new URLSearchParams({ limit: String(limit) })
+  if (typeCode) params.set('type_code', typeCode)
+  return fetchAPI(`/admin/crawl-events?${params.toString()}`, 'GET')
 }
 
 export async function getTags(channelId = '', limit = 200) {

@@ -1,0 +1,123 @@
+profile = "targeted"
+
+[storage]
+adapter = "sqlite"
+writer_mode = "inline"
+busy_timeout_ms = 10000
+journal_mode = "WAL"
+synchronous = "NORMAL"
+
+[search]
+adapter = "sqlite_fts5"
+
+[tokenizer]
+adapter = "rjieba"
+
+[queue]
+adapter = "sqlite_queue"
+lease_seconds = 120
+max_attempts = 5
+
+[ratelimit]
+adapter = "inprocess"
+coordinator_url = "http://127.0.0.1:18771"
+egress_proxy_url = ""
+global_rps = 4.0
+bucket_rps = 1.6
+max_inflight = 3
+max_429_retries = 5
+cb_threshold = 4
+cb_cooldown_s = 180.0
+base_backoff_s = 1.0
+max_backoff_s = 90.0
+jitter_ratio = 0.2
+
+[source]
+adapter = "discord_rest"
+auth_prefix = ""
+guild_id = ""
+guild_ids = []
+channel_ids = []
+discord_api_base = "https://discord.com/api/v10"
+proxy_url = ""
+request_timeout_s = 15.0
+
+[ranking]
+ucb_strength_weight = 1.0
+ucb_exploration_factor = 1.0
+ucb_pool_size = 500
+default_sort_method = "comprehensive"
+default_page_size = 24
+available_tags_limit = 100
+
+[ui]
+site_title = ""
+default_exemption_markers = ["禁", "🈲"]
+
+[worker]
+procs = 1
+cover_procs = 1
+poll_sleep_s = 1.5
+worker_id = ""
+
+[ingest]
+second_msg_only_if_rebuild = true
+author_cache_ttl_h = 168
+author_negative_ttl_h = 24
+fetch_thread_members = false
+active_poll_interval_m = 30
+archive_page_size = 100
+archive_page_delay_s = 1.0
+reconcile_stale_after_d = 14
+soft_delete_min_404 = 3
+soft_delete_recheck_hours = 24
+keep_tags = ["op", "pin", "bot", "linked"]
+page_budget_per_run = 30
+bot_cmd_rps = 0.15
+source_mode = "local-first"
+allow_unlisted_channels = false
+fetch_pins = true
+follow_linked_refs = true
+
+[media]
+adapter = "local_disk"
+cover_cache_enabled = false
+cover_max_width = 640
+cover_webp_q = 78
+refresh_queue_rps = 0.5
+refresh_cooldown_s = 180
+refresh_batch_limit = 20
+
+[auth]
+adapter = "api_token"
+token_header = "Authorization"
+allow_anonymous_loopback = false
+
+[api]
+host = "127.0.0.1"
+port = 8765
+workers = 1
+enable_docs = false
+
+[sync]
+d1_daily_write_budget = 70000
+d1_batch_rows = 500
+enabled = true
+min_interval_minutes = 180
+max_interval_minutes = 420
+channels_per_run = 2
+threads_per_channel = 25
+include_active_threads = true
+backfill_archived = true
+sync_images = false
+reconcile_cooldown_hours = 12
+fetch_starter_message = false
+max_429_cooldown_minutes = 60
+alert_enabled = true
+alert_cooldown_minutes = 60
+stale_alert_hours = 14
+alert_on_429 = false
+cloud_sync_url = ""
+cloud_sync_token_env = "ODY_CLOUD_SYNC_TOKEN"
+events_summary_max_rows = 5000
+cron_mode = "discover_enqueue"

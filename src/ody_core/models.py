@@ -24,18 +24,111 @@ class TagRecord(BaseModel):
     name: str
 
 
+class GuildRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    guild_id: str
+    name: str = ""
+    icon_url: str | None = None
+    updated_at: str = Field(default_factory=utc_now_iso)
+
+
 class ChannelRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     channel_id: str
     guild_id: str = ""
+    guild_name: str = ""
     name: str = ""
     kind: str = "forum"
+    parent_id: str | None = None
+    category_name: str = ""
+    position: int = 0
+    is_whitelisted: bool = False
     available_tags: list[TagRecord] = Field(default_factory=list)
     active_cursor: str | None = None
     archive_before_ts: str | None = None
     last_discovered_at: str | None = None
     last_reconciled_at: str | None = None
+
+
+class RecordTypeEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str
+    category: Literal["access", "protection", "crawl", "sync", "network", "system"] = "system"
+    label_zh: str = ""
+    label_en: str = ""
+    severity: Literal["info", "warn", "error", "critical"] = "info"
+    retryable: bool = False
+    description: str = ""
+    schema_hint: dict[str, Any] = Field(default_factory=dict)
+    auto_registered: bool = False
+    created_at: str = Field(default_factory=utc_now_iso)
+
+
+class CrawlEventRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: str
+    ts_iso: str = Field(default_factory=utc_now_iso)
+    run_id: str = ""
+    worker_id: str = ""
+    scope: str = ""
+    entity_type: Literal["guild", "channel", "thread", "message", "bot_cmd", "sync"] = "thread"
+    target_id: str = ""
+    guild_id: str = ""
+    channel_id: str = ""
+    type_code: str
+    status: Literal["ok", "skip", "partial", "blocked", "error", "retry", "done"] = "ok"
+    http_status: int | None = None
+    retry_after_s: float | None = None
+    duration_ms: int | None = None
+    counts: dict[str, Any] = Field(default_factory=dict)
+    detail: dict[str, Any] = Field(default_factory=dict)
+    message: str = ""
+
+
+class ThreadCrawlIndex(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    thread_id: str
+    guild_id: str = ""
+    channel_id: str = ""
+    coverage_level: Literal["none", "meta", "op_pin_partial", "op_pin_full", "full"] = "none"
+    last_seen_msg_id: str = ""
+    last_message_id_remote: str = ""
+    op_count: int = 0
+    pin_count: int = 0
+    bot_count: int = 0
+    linked_count: int = 0
+    other_skipped: int = 0
+    access_state: Literal["ok", "forbidden_403", "deleted_404", "quota_paused"] = "ok"
+    protection_flags: list[str] = Field(default_factory=list)
+    last_event_code: str = ""
+    source_node: str = ""
+    updated_at: str = Field(default_factory=utc_now_iso)
+
+
+class CrawlTaskRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    task_id: str
+    dedupe_key: str
+    task_kind: Literal["targeted_op_pin", "discover_channel", "refresh_pins"] = "targeted_op_pin"
+    thread_id: str = ""
+    channel_id: str = ""
+    guild_id: str = ""
+    priority: int = 5
+    status: Literal["pending", "leased", "done", "blocked", "dead"] = "pending"
+    attempts: int = 0
+    run_after_ms: int = 0
+    lease_owner: str | None = None
+    lease_until_ms: int = 0
+    last_error: str = ""
+    payload: dict[str, Any] = Field(default_factory=dict)
+    created_at: str = Field(default_factory=utc_now_iso)
+    updated_at: str = Field(default_factory=utc_now_iso)
 
 
 class AuthorRecord(BaseModel):
@@ -129,7 +222,7 @@ class JobRecord(BaseModel):
 
     job_id: str
     dedupe_key: str
-    kind: Literal["discover_channel", "fetch_thread", "fetch_author", "cache_cover", "sync_delta"]
+    kind: Literal["discover_channel", "fetch_thread", "fetch_author", "cache_cover", "sync_delta", "targeted_op_pin", "refresh_pins"]
     payload: dict[str, Any] = Field(default_factory=dict)
     priority: int = 5
     status: Literal["pending", "leased", "done", "dead"] = "pending"
@@ -168,6 +261,7 @@ class SearchQuery(BaseModel):
     reply_count_range: str | None = None
     has_card: bool = False
     include_deleted: bool = False
+    include_unlisted: bool = False
     sort_method: Literal[
         "comprehensive", "created_at", "last_active", "reaction_count", "reply_count", "updated_at"
     ] = "comprehensive"

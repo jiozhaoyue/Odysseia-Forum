@@ -197,13 +197,36 @@ def create_app(settings: AppSettings) -> Any:
             "features": features,
         }
 
+    @app.get("/v1/meta/guilds")
+    async def meta_guilds(
+        request: Request,
+        _principal: Any = auth_dep,
+    ) -> list[dict[str, Any]]:
+        if hasattr(request.app.state.storage, "list_guilds"):
+            return [g.model_dump() for g in request.app.state.storage.list_guilds()]
+        return []
+
+    def _effective_whitelist(request: Request, cfg: dict[str, Any]) -> list[str]:
+        wl = [str(c) for c in (cfg.get("channel_ids") or []) if str(c).strip()]
+        if wl:
+            return wl
+        all_channels = request.app.state.storage.list_channels()
+        return [c.channel_id for c in all_channels if getattr(c, "is_whitelisted", False)]
+
     @app.get("/v1/meta/channels")
     async def meta_channels(
         request: Request,
         guild_id: str | None = Query(default=None),
-        _principal: Any = auth_dep,
+        include_unlisted: bool = Query(default=False),
+        principal: Any = auth_dep,
     ) -> list[dict[str, Any]]:
         channels = request.app.state.storage.list_channels(guild_id=guild_id)
+        cfg = _current_sync_config()
+        wl = _effective_whitelist(request, cfg)
+        allow_unlisted = bool(include_unlisted and _is_admin(principal))
+        if wl and not allow_unlisted:
+            wl_set = set(wl)
+            channels = [c for c in channels if c.channel_id in wl_set]
         return [c.model_dump() for c in channels]
 
     @app.get("/v1/meta/tags")
@@ -285,6 +308,35 @@ def create_app(settings: AppSettings) -> Any:
                 detail="ODY_ALERT_WEBHOOK_URL not configured",
             )
         return {"sent": False, "reason": "webhook_dispatch_managed_by_edge_worker"}
+
+    @app.get("/v1/admin/record-types")
+    async def admin_record_types_list(
+        request: Request,
+        category: str | None = Query(default=None),
+        _principal: Any = admin_dep,
+    ) -> dict[str, Any]:
+        if not hasattr(request.app.state.storage, "list_record_types"):
+            return {"items": []}
+        return {"items": [r.model_dump() for r in request.app.state.storage.list_record_types(category=category)]}
+
+    @app.get("/v1/admin/crawl-events")
+    async def admin_crawl_events_list(
+        request: Request,
+        thread_id: str | None = Query(default=None),
+        type_code: str | None = Query(default=None),
+        limit: int = Query(default=100, ge=1, le=500),
+        _principal: Any = admin_dep,
+    ) -> dict[str, Any]:
+        if not hasattr(request.app.state.storage, "list_crawl_events"):
+            return {"items": []}
+        return {
+            "items": [
+                e.model_dump()
+                for e in request.app.state.storage.list_crawl_events(
+                    thread_id=thread_id, type_code=type_code, limit=limit
+                )
+            ]
+        }
 
     @app.get("/v1/admin/banners")
     async def admin_banners_list(
@@ -378,12 +430,22 @@ def create_app(settings: AppSettings) -> Any:
     async def search(
         query: SearchQuery,
         request: Request,
-        _principal: Any = auth_dep,
+        principal: Any = auth_dep,
     ) -> dict[str, Any]:
         cfg = _current_sync_config()
         s = cfg.get("settings") or {}
+        wl = _effective_whitelist(request, cfg)
+        allow_unlisted = bool(query.include_unlisted and _is_admin(principal))
+        effective_query = query
+        if wl and not allow_unlisted:
+            wl_set = set(wl)
+            if query.channel_ids:
+                filtered_cids = [c for c in query.channel_ids if c in wl_set]
+                effective_query = query.model_copy(update={"channel_ids": filtered_cids or ["__empty_whitelist__"]})
+            else:
+                effective_query = query.model_copy(update={"channel_ids": wl})
         result = request.app.state.search.search(
-            query,
+            effective_query,
             channel_mappings=request.app.state.settings.channel_mappings or None,
             exploration_factor=float(s.get("ucb_exploration_factor", settings.ranking.ucb_exploration_factor)),
             strength_weight=float(s.get("ucb_strength_weight", settings.ranking.ucb_strength_weight)),

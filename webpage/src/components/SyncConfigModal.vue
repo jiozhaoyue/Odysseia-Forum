@@ -105,8 +105,49 @@
               </div>
 
               <div class="form-group">
-                <label>频道白名单（{{ parsedChannelCount }} 个）</label>
-                <textarea v-model="channelIdsText" rows="3" class="font-mono text-xs" placeholder="论坛频道 ID，逗号或换行分隔；留空轮转全部已索引频道" />
+                <div class="flex items-center justify-between gap-2 mb-1">
+                  <label class="!mb-0">频道白名单（已选 {{ parsedChannelCount }} 个）</label>
+                  <button
+                    type="button"
+                    class="text-xs text-discord-primary hover:underline disabled:opacity-50"
+                    :disabled="syncingTree"
+                    @click="refreshChannelTree"
+                  >
+                    {{ syncingTree ? '同步真频道树中...' : '刷新真频道树' }}
+                  </button>
+                </div>
+                <div v-if="allChannels.length" class="max-h-44 overflow-y-auto custom-scrollbar rounded-lg border border-white/10 bg-discord-sidebar/60 p-2 space-y-2 mb-2">
+                  <div v-for="grp in groupedAdminChannels" :key="grp.key" class="space-y-1">
+                    <div class="text-[11px] font-bold text-discord-muted px-1">{{ grp.label }}</div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-1">
+                      <label
+                        v-for="ch in grp.items"
+                        :key="ch.channel_id"
+                        class="flex items-center gap-1.5 text-xs text-gray-200 px-1.5 py-1 rounded hover:bg-white/5 cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          :checked="selectedChannelSet.has(String(ch.channel_id))"
+                          @change="toggleChannelId(String(ch.channel_id))"
+                        >
+                        <span class="truncate flex-1"># {{ ch.name || ch.channel_id }}</span>
+                        <span class="text-[10px] text-discord-muted">{{ ch.thread_count || 0 }}</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+                <textarea v-model="channelIdsText" rows="2" class="font-mono text-xs" placeholder="论坛频道 ID，逗号或换行分隔（支持手动补充）" />
+              </div>
+
+              <div v-if="recordTypes.length || crawlEvents.length" class="form-group">
+                <label>保护与事件记录摘要（类型白名单 {{ recordTypes.length }} 项 · 最近 {{ crawlEvents.length }} 条）</label>
+                <div class="max-h-36 overflow-y-auto custom-scrollbar rounded-lg border border-white/10 bg-discord-sidebar/60 p-2 text-[11px] space-y-1 font-mono">
+                  <div v-for="ev in crawlEvents.slice(0, 12)" :key="ev.event_id" class="flex items-center justify-between gap-2 text-gray-300">
+                    <span class="truncate"><span class="text-discord-primary">{{ ev.type_code }}</span> {{ ev.target_id || ev.channel_id || '' }}</span>
+                    <span class="text-discord-muted flex-shrink-0">{{ (ev.ts_iso || '').slice(5, 19).replace('T', ' ') }}</span>
+                  </div>
+                  <div v-if="!crawlEvents.length" class="text-discord-muted">暂无近期抓取/保护事件</div>
+                </div>
               </div>
 
               <div class="form-group">
@@ -248,6 +289,10 @@ import {
   getSyncConfig,
   saveSyncConfig,
   triggerSync,
+  getChannels,
+  syncGuildChannels,
+  getRecordTypes,
+  getCrawlEvents,
   getAdminStatus,
   testAlertWebhook,
   getAdminBanners,
@@ -289,7 +334,7 @@ const form = reactive({
   sync_images: false,
   settings: {
     api_base: 'https://discord.com/api/v10',
-    site_title: 'Odysseia 索引站',
+    site_title: '',
     reconcile_cooldown_hours: 12,
     fetch_starter_message: false,
     max_429_cooldown_minutes: 60,
@@ -313,7 +358,54 @@ function splitIds(text) {
   return String(text || '').split(/[\s,，]+/).map((s) => s.trim()).filter(Boolean)
 }
 
+const allChannels = ref([])
+const recordTypes = ref([])
+const crawlEvents = ref([])
+const syncingTree = ref(false)
 const parsedChannelCount = computed(() => splitIds(channelIdsText.value).length)
+const selectedChannelSet = computed(() => new Set(splitIds(channelIdsText.value)))
+
+const groupedAdminChannels = computed(() => {
+  const map = new Map()
+  for (const ch of allChannels.value) {
+    const key = `${ch.guild_id || ''}::${ch.category_name || '未分类'}`
+    if (!map.has(key)) {
+      const gLabel = ch.guild_name || ch.guild_id || '服务器'
+      map.set(key, { key, label: `${gLabel} / ${ch.category_name || '频道'}`, items: [] })
+    }
+    map.get(key).items.push(ch)
+  }
+  return Array.from(map.values())
+})
+
+function toggleChannelId(cid) {
+  const cur = new Set(splitIds(channelIdsText.value))
+  if (cur.has(cid)) cur.delete(cid)
+  else cur.add(cid)
+  channelIdsText.value = Array.from(cur).join('\n')
+}
+
+async function loadChannelTreeAndEvents() {
+  const [chs, rts, evs] = await Promise.all([
+    getChannels('', true),
+    getRecordTypes(),
+    getCrawlEvents(30),
+  ])
+  if (Array.isArray(chs)) allChannels.value = chs
+  if (rts && Array.isArray(rts.items)) recordTypes.value = rts.items
+  if (evs && Array.isArray(evs.items)) crawlEvents.value = evs.items
+}
+
+async function refreshChannelTree() {
+  syncingTree.value = true
+  try {
+    await syncGuildChannels()
+    await loadChannelTreeAndEvents()
+    await store.loadChannels()
+  } finally {
+    syncingTree.value = false
+  }
+}
 
 const statusLine = computed(() => {
   const parts = [
@@ -388,7 +480,7 @@ async function loadAdminExtras() {
 watch(() => store.syncModalVisible, async (visible) => {
   if (!visible) return
   statusMsg.value = ''
-  const [cfg] = await Promise.all([getSyncConfig(), loadAdminExtras()])
+  const [cfg] = await Promise.all([getSyncConfig(), loadChannelTreeAndEvents(), loadAdminExtras()])
   if (cfg) {
     applyConfig(cfg)
   } else {

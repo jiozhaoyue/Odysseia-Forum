@@ -64,7 +64,7 @@ export-openapi output="contracts/api.openapi.json":
     {{python}} -m ody_runtime export-openapi --output {{output}}
 
 check-edge:
-    node --check edge/cf_worker/src/helpers.js && node --check edge/cf_worker/src/alerts.js && node --check edge/cf_worker/src/sync.js && node --check edge/cf_worker/src/index.js && node --test tests/unit/test_edge_worker.mjs
+    node --check edge/cf_worker/src/helpers.js && node --check edge/cf_worker/src/alerts.js && node --check edge/cf_worker/src/mirror.js && node --check edge/cf_worker/src/sync.js && node --check edge/cf_worker/src/index.js && node --test tests/unit/test_edge_worker.mjs
 
 web-build:
     cd webpage && npm run build

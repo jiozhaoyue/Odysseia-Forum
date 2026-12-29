@@ -81,49 +81,19 @@
         </div>
       </div>
 
-      <!-- Footer -->
-      <div class="px-3 md:px-4 py-2 mt-auto border-t border-white/5 text-[11px] text-discord-muted flex-shrink-0 space-y-1.5">
-        <div class="flex items-center justify-between gap-2 min-w-0">
-          <span class="flex items-center gap-1 min-w-0 truncate">
-            <AppIcon name="schedule" size-class="w-3 h-3" />
-            <span class="truncate">{{ activeTimeAgo }}</span>
+      <!-- Minimal Footer (collect/follow/booklist actions live in DetailOverlay) -->
+      <div class="px-3 md:px-4 py-2.5 mt-auto border-t border-white/5 text-[11px] text-discord-muted flex-shrink-0 flex items-center justify-between gap-2 min-w-0">
+        <span class="flex items-center gap-1 min-w-0 truncate">
+          <AppIcon name="schedule" size-class="w-3 h-3" />
+          <span class="truncate">{{ activeTimeAgo }}</span>
+        </span>
+        <div class="flex items-center gap-2.5 flex-shrink-0">
+          <span class="flex items-center gap-0.5 whitespace-nowrap">
+            <AppIcon name="chat" size-class="w-3 h-3" /> {{ post.reply_count }}
           </span>
-          <div class="flex items-center gap-2.5 flex-shrink-0">
-            <span class="flex items-center gap-0.5 whitespace-nowrap">
-              <AppIcon name="chat" size-class="w-3 h-3" /> {{ post.reply_count }}
-            </span>
-            <span class="flex items-center gap-0.5 whitespace-nowrap">
-              <AppIcon name="favorite" size-class="w-3 h-3" /> {{ post.reaction_count }}
-            </span>
-          </div>
-        </div>
-        <div class="flex items-center justify-end gap-1.5 pt-1 border-t border-white/5">
-          <button
-            class="px-2 py-0.5 rounded bg-discord-element/70 hover:bg-white/10 transition-colors flex items-center gap-1"
-            :class="isCollected ? 'text-yellow-400' : 'text-discord-muted hover:text-white'"
-            :title="isCollected ? '取消收藏' : '收藏'"
-            @click.stop="store.toggleCollectThread(post)"
-          >
-            <AppIcon name="star" size-class="w-3 h-3" />
-            <span>{{ isCollected ? '已藏' : '收藏' }}</span>
-          </button>
-          <button
-            class="px-2 py-0.5 rounded bg-discord-element/70 hover:bg-white/10 transition-colors flex items-center gap-1"
-            :class="isFollowed ? 'text-discord-primary' : 'text-discord-muted hover:text-white'"
-            :title="isFollowed ? '取消关注' : '关注'"
-            @click.stop="store.toggleFollow(post)"
-          >
-            <AppIcon name="bookmarks" size-class="w-3 h-3" />
-            <span>{{ isFollowed ? '已关' : '关注' }}</span>
-          </button>
-          <button
-            class="px-2 py-0.5 rounded bg-discord-element/70 hover:bg-white/10 text-discord-muted hover:text-white transition-colors flex items-center gap-1"
-            title="加入书单"
-            @click.stop="store.openBooklistPicker(post)"
-          >
-            <AppIcon name="menu_book" size-class="w-3 h-3" />
-            <span>书单</span>
-          </button>
+          <span class="flex items-center gap-0.5 whitespace-nowrap">
+            <AppIcon name="favorite" size-class="w-3 h-3" /> {{ post.reaction_count }}
+          </span>
         </div>
       </div>
     </div>
@@ -155,8 +125,6 @@ const hasImages = computed(() => normalizeThumbnailList(props.post.thumbnail_url
 const showImages = computed(() => hasImages.value && !store.dataSaver)
 const hasTags = computed(() => (props.post.virtual_tags?.length || 0) + (props.post.tags?.length || 0) > 0)
 const totalTagCount = computed(() => (props.post.virtual_tags?.length || 0) + (props.post.tags?.length || 0))
-const isCollected = computed(() => store.collectedThreadIds.has(String(props.post.thread_id)))
-const isFollowed = computed(() => store.followedThreadIds.has(String(props.post.thread_id)))
 
 function handleClick() {
   if (canHover) {

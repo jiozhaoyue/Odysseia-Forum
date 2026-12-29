@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
-from ody_core.models import ChannelRecord, TagRecord, utc_now_iso
+from ody_core.models import ChannelRecord, GuildRecord, TagRecord, utc_now_iso
 from ody_core.ports import RateLimitAdapter
 from ody_core.ratelimit_helpers import acquire_with_wait
 from ody_core.rebuild_parser import (
@@ -168,6 +168,69 @@ class DiscordReadOnlyRestClient:
 
         raise DiscordTransientError(429, f"exhausted retries: {path}")
 
+    async def fetch_guild(self, guild_id: str) -> GuildRecord:
+        data = await self.request_json(f"guilds:{guild_id}", f"/guilds/{guild_id}")
+        gid = str(data.get("id") or guild_id)
+        icon = str(data.get("icon") or "").strip()
+        icon_url: str | None = None
+        if icon:
+            ext = "gif" if icon.startswith("a_") else "png"
+            icon_url = f"https://cdn.discordapp.com/icons/{gid}/{icon}.{ext}?size=128"
+        return GuildRecord(
+            guild_id=gid,
+            name=str(data.get("name") or ""),
+            icon_url=icon_url,
+            updated_at=utc_now_iso(),
+        )
+
+    async def fetch_guild_channels(
+        self,
+        guild_id: str,
+        *,
+        whitelist_ids: set[str] | None = None,
+    ) -> tuple[GuildRecord, list[ChannelRecord]]:
+        guild = await self.fetch_guild(guild_id)
+        raw_channels = await self.request_json(f"guilds:{guild_id}:channels", f"/guilds/{guild_id}/channels")
+        items = raw_channels if isinstance(raw_channels, list) else []
+        categories: dict[str, str] = {}
+        for ch in items:
+            if int(ch.get("type") or 0) == 4 and ch.get("id"):
+                categories[str(ch["id"])] = str(ch.get("name") or "")
+        forums: list[ChannelRecord] = []
+        for ch in items:
+            ch_type = int(ch.get("type") or 0)
+            if ch_type not in (15, 16):
+                continue
+            cid = str(ch.get("id") or "")
+            if not cid:
+                continue
+            parent_id = str(ch.get("parent_id")) if ch.get("parent_id") else None
+            tags = [
+                TagRecord(
+                    tag_id=str(t["id"]),
+                    channel_id=cid,
+                    name=str(t.get("name") or ""),
+                )
+                for t in (ch.get("available_tags") or [])
+                if t.get("id") and t.get("name")
+            ]
+            forums.append(
+                ChannelRecord(
+                    channel_id=cid,
+                    guild_id=guild.guild_id,
+                    guild_name=guild.name,
+                    name=str(ch.get("name") or ""),
+                    kind="media" if ch_type == 16 else "forum",
+                    parent_id=parent_id,
+                    category_name=categories.get(parent_id or "", ""),
+                    position=int(ch.get("position") or 0),
+                    is_whitelisted=(cid in whitelist_ids) if whitelist_ids else False,
+                    available_tags=tags,
+                )
+            )
+        forums.sort(key=lambda c: (c.category_name, c.position, c.name, c.channel_id))
+        return guild, forums
+
     async def fetch_forum_channel(self, channel_id: str) -> ChannelRecord:
         data = await self.request_json(f"channels:{channel_id}", f"/channels/{channel_id}")
         tags = [
@@ -179,13 +242,89 @@ class DiscordReadOnlyRestClient:
             for t in (data.get("available_tags") or [])
             if t.get("id") and t.get("name")
         ]
+        parent_id = str(data.get("parent_id")) if data.get("parent_id") else None
         return ChannelRecord(
             channel_id=str(data.get("id") or channel_id),
             guild_id=str(data.get("guild_id") or ""),
             name=str(data.get("name") or ""),
-            kind="forum",
+            kind="media" if int(data.get("type") or 15) == 16 else "forum",
+            parent_id=parent_id,
+            position=int(data.get("position") or 0),
             available_tags=tags,
         )
+
+    async def fetch_single_message(
+        self,
+        channel_id: str,
+        message_id: str,
+        *,
+        route_channel_id: str = "",
+    ) -> dict[str, Any]:
+        """Fetch a single message safely for both User Token (?around=) and Bot Token."""
+        bucket_cid = route_channel_id or channel_id
+        route_key = f"channels:{bucket_cid}:messages"
+        if not self.auth_prefix:
+            msgs = await self.request_json(
+                route_key,
+                f"/channels/{channel_id}/messages",
+                params={"around": message_id, "limit": 1},
+            )
+            if isinstance(msgs, list):
+                for m in msgs:
+                    if str(m.get("id") or "") == str(message_id):
+                        return m
+            raise DiscordNotFoundError(f"404 not found via around: {channel_id}/{message_id}")
+        try:
+            data = await self.request_json(route_key, f"/channels/{channel_id}/messages/{message_id}")
+            if isinstance(data, dict):
+                return data
+            raise DiscordNotFoundError(f"invalid message payload: {channel_id}/{message_id}")
+        except DiscordForbiddenError:
+            msgs = await self.request_json(
+                route_key,
+                f"/channels/{channel_id}/messages",
+                params={"around": message_id, "limit": 1},
+            )
+            if isinstance(msgs, list):
+                for m in msgs:
+                    if str(m.get("id") or "") == str(message_id):
+                        return m
+            raise
+
+    async def fetch_thread_pins(
+        self,
+        thread_id: str,
+        *,
+        route_channel_id: str = "",
+    ) -> list[dict[str, Any]]:
+        bucket_cid = route_channel_id or thread_id
+        data = await self.request_json(f"channels:{bucket_cid}:pins", f"/channels/{thread_id}/pins")
+        return list(data) if isinstance(data, list) else []
+
+    async def fetch_thread_messages_page(
+        self,
+        thread_id: str,
+        *,
+        route_channel_id: str = "",
+        limit: int = 100,
+        before: str | None = None,
+        after: str | None = None,
+        around: str | None = None,
+    ) -> list[dict[str, Any]]:
+        bucket_cid = route_channel_id or thread_id
+        params: dict[str, Any] = {"limit": max(1, min(100, int(limit)))}
+        if before:
+            params["before"] = str(before)
+        if after:
+            params["after"] = str(after)
+        if around:
+            params["around"] = str(around)
+        data = await self.request_json(
+            f"channels:{bucket_cid}:messages",
+            f"/channels/{thread_id}/messages",
+            params=params,
+        )
+        return list(data) if isinstance(data, list) else []
 
     async def list_active_threads(self, guild_id: str, channel_ids: set[str] | None = None) -> list[dict[str, Any]]:
         data = await self.request_json(f"guilds:{guild_id}:threads:active", f"/guilds/{guild_id}/threads/active")
@@ -240,9 +379,10 @@ class DiscordReadOnlyRestClient:
         thread_id = str(thread_obj["id"])
         channel_id = str(thread_obj.get("parent_id") or "")
         guild_id = str(thread_obj.get("guild_id") or "")
-        starter = await self.request_json(
-            f"channels:{channel_id}:messages",
-            f"/channels/{thread_id}/messages/{thread_id}",
+        starter = await self.fetch_single_message(
+            thread_id,
+            thread_id,
+            route_channel_id=channel_id or thread_id,
         )
         content = str(starter.get("content") or "")
         reactions = starter.get("reactions") or []
@@ -290,9 +430,10 @@ class DiscordReadOnlyRestClient:
 
             if detection.repair_ref:
                 try:
-                    repair_msg = await self.request_json(
-                        f"channels:{detection.repair_ref.channel_id}:messages",
-                        f"/channels/{detection.repair_ref.channel_id}/messages/{detection.repair_ref.message_id}",
+                    repair_msg = await self.fetch_single_message(
+                        detection.repair_ref.channel_id,
+                        detection.repair_ref.message_id,
+                        route_channel_id=detection.repair_ref.channel_id,
                     )
                     repair_media = extract_media_from_message(repair_msg)
                     if repair_media.thumbnail_urls:

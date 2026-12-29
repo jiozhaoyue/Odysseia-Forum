@@ -33,7 +33,7 @@
         <div class="flex items-end justify-between gap-4">
           <div class="flex-1 min-w-0">
             <h2 class="text-lg md:text-2xl font-bold text-white mb-1 drop-shadow-lg line-clamp-1">
-              {{ currentBanner?.title || 'Odysseia 索引站' }}
+              {{ currentBanner?.title || store.siteTitle || '' }}
             </h2>
             <p class="text-xs text-gray-300 flex items-center gap-1 drop-shadow">
               <AppIcon name="star" size-class="w-3.5 h-3.5 text-yellow-400" /> 推荐
@@ -112,7 +112,7 @@ let autoplayTimer = null
 
 const displayBanners = computed(() => {
   const b = store.banners || []
-  return b.length ? b : [{ title: 'Odysseia 索引站', cover_image_url: '/banner.png', thread_id: null }]
+  return b.length ? b : [{ title: store.siteTitle || '', cover_image_url: '/banner.png', thread_id: null }]
 })
 
 const currentBanner = computed(() => displayBanners.value[currentIndex.value])

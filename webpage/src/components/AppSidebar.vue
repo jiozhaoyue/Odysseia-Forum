@@ -97,23 +97,37 @@
         </button>
       </div>
 
-      <!-- Dynamic channels from /v1/meta/channels -->
-      <div v-if="store.channels.length">
-        <div class="mt-3 mb-2 px-3 text-[11px] font-bold text-discord-muted uppercase tracking-wider">
-          已索引频道 ({{ store.channels.length }})
-        </div>
-        <div class="space-y-0.5">
-          <button
-            v-for="ch in store.channels"
-            :key="ch.id"
-            class="nav-btn"
-            :class="store.view === 'search' && store.channelId === ch.id ? 'nav-btn-active' : 'nav-btn-inactive'"
-            @click="store.view = 'search'; store.selectChannel(ch.id)"
-          >
-            <AppIcon name="tag" size-class="w-[16px] h-[16px]" />
-            <span class="truncate flex-1 text-left">{{ ch.name }}</span>
-            <span v-if="ch.thread_count > 0" class="text-[10px] text-discord-muted flex-shrink-0">{{ ch.thread_count }}</span>
-          </button>
+      <!-- Dynamic guild -> category -> channel tree from /v1/meta/guilds & /v1/meta/channels -->
+      <div v-if="store.channelTree.length" class="space-y-3 pt-2">
+        <div v-for="g in store.channelTree" :key="g.guild_id" class="space-y-1.5">
+          <div class="px-2.5 flex items-center gap-2 text-xs font-bold text-gray-200">
+            <img
+              v-if="g.icon_url"
+              :src="g.icon_url"
+              alt=""
+              class="w-5 h-5 rounded-full object-cover flex-shrink-0 ring-1 ring-white/10"
+            >
+            <span v-else class="w-5 h-5 rounded-full bg-discord-element text-[10px] flex items-center justify-center text-discord-muted flex-shrink-0">
+              {{ (g.name || 'S').slice(0, 1) }}
+            </span>
+            <span class="truncate">{{ g.name }}</span>
+          </div>
+          <div v-for="cat in g.categories" :key="g.guild_id + ':' + cat.name" class="space-y-0.5">
+            <div class="px-3 pt-1 text-[10px] font-bold text-discord-muted uppercase tracking-wider truncate">
+              {{ cat.name }}
+            </div>
+            <button
+              v-for="ch in cat.channels"
+              :key="ch.id"
+              class="nav-btn"
+              :class="store.view === 'search' && store.channelId === ch.id ? 'nav-btn-active' : 'nav-btn-inactive'"
+              @click="store.view = 'search'; store.selectChannel(ch.id)"
+            >
+              <AppIcon name="tag" size-class="w-[15px] h-[15px]" />
+              <span class="truncate flex-1 text-left">{{ ch.name }}</span>
+              <span v-if="ch.thread_count > 0" class="text-[10px] text-discord-muted flex-shrink-0">{{ ch.thread_count }}</span>
+            </button>
+          </div>
         </div>
       </div>
     </nav>

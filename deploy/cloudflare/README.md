@@ -24,11 +24,11 @@
 
 ```bash
 # 从只读外部快照导入本机规范 SQLite（代码与数据硬分离）
-ODY_DATA_ROOT=/mnt/S770M/Derived/odysseia-v2 just import-snapshot /mnt/S770M/Derived/odysseia/ody.sqlite3
+ODY_DATA_ROOT=$ODY_DATA_ROOT just import-snapshot /mnt/S770M/Derived/odysseia/ody.sqlite3
 
 # 全量导出 SQL 种子并一次性导入远程 D1（含 FTS5 触发器）
-ODY_DATA_ROOT=/mnt/S770M/Derived/odysseia-v2 .venv/bin/python -m ody_runtime --profile balanced export-d1-sql --output /mnt/S770M/Derived/odysseia-v2/d1-seed.sql
-cd edge/cf_worker && wrangler d1 execute odysseia-index --remote --yes --file=/mnt/S770M/Derived/odysseia-v2/d1-seed.sql
+ODY_DATA_ROOT=$ODY_DATA_ROOT .venv/bin/python -m ody_runtime --profile balanced export-d1-sql --output $ODY_DATA_ROOT/d1-seed.sql
+cd edge/cf_worker && wrangler d1 execute odysseia-index --remote --yes --file=$ODY_DATA_ROOT/d1-seed.sql
 
 # 增量推送（受 sync.d1_daily_write_budget=70000 保护）
 ODY_CF_ACCOUNT_ID=... ODY_CF_D1_DATABASE_ID=48d5e9b4-9e0a-427f-bcd9-f35934b470c6 ODY_CF_API_TOKEN=... just push-d1
