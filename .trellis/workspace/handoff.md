@@ -1,10 +1,11 @@
 # Odysseia-Forum 生产上线与交接清单
 
-- **交接时间**：2026-12-29 13:20（Asia/Taipei）
+- **交接时间**：2026-12-29 13:31（Asia/Taipei）
 - **仓库路径**：`/home/jiozhaoyue/Repo/Github-repo/jiozhaoyue-fork/Odysseia-Forum`
 - **唯一主分支**：`main`（提交并推送至 `origin/main`）
-- **生产域名**：`https://odysseia-indexer.zhaoyuecst.us.ci`（Worker Version `d9d5908b-05c3-4753-b18a-c317adb43aef`）
-- **整体状态**：**已全量上线并通过首轮真实 Discord → 远端 D1 同步实测**（`DISCORD_TOKEN` 已规范写入且误名 Secret 已删除；修复 User Token 调 `/guilds/{gid}/threads/active` 必报 `403 code 20002` 的真 Bug 并接入 `/channels/{cid}/threads/search` + `first_messages` + `authors` + `last_message_id` Snowflake 活跃时间 + 频道标签字典一次性补齐；远端 D1 `threads` `658→741`、`authors` `468→536`、`thread_fts` `741`、`errors: []`）。
+- **生产域名**：`https://odysseia-indexer.zhaoyuecst.us.ci`（Worker Version `6925db73-df61-4b9c-909f-96e67182173e`）
+- **运维/RBAC/报警手册**：[docs/operations-and-rbac.md](../../docs/operations-and-rbac.md)
+- **整体状态**：**已完成多租户 RBAC 强隔离、Banner 审核队列、Webhook/死信心跳实时检测报警、全套运维文档、双角色 CDP 审计（16/16）与新版 Worker 部署上线**。
 
 ---
 
@@ -41,9 +42,27 @@
 
 ---
 
-## 二、本轮补充修复与上线验证记录（2026-12-29 13:20）
+## 二、本轮补充修复与上线验证记录（2026-12-29 13:31）
 
-### 1. Secret 清理与真实 Discord API 联调修复
+### 1. 多租户 RBAC 强隔离 + 实时检测报警 + 文档
+- **运维手册**：新增 [docs/operations-and-rbac.md](../../docs/operations-and-rbac.md)，并在 `README.md` 与 `.trellis/spec/index.md` 建立索引。
+- **双端 fail-closed RBAC**（Worker `edge/cf_worker/src/index.js` + Python `src/ody_adapters/auth/{roles,api_token,cf_access,discord_oauth_cached,local_auth}.py` + `src/ody_runtime/api/app.py`）：
+  - 保留对外多租户数据隔离与 4 种鉴权模式；新增 `ADMIN_EMAILS` / `ADMIN_USER_IDS` / `ADMIN_ROLE_IDS` / `ADMIN_API_TOKEN` / `API_TOKEN_IS_ADMIN`（默认 `false`）授予 `roles: ["admin"]`。
+  - 非管理员对 `GET/PUT /v1/sync/config`、`POST /v1/sync/trigger`、`GET /v1/admin/status`、`POST /v1/admin/alert/test`、`GET/PATCH/DELETE /v1/admin/banners*`、`GET /v1/data/export?scope=all|index|banners`、含 `sync_config`/`banners` 的 `POST /v1/data/import` 一律返回 `403 Forbidden`。
+  - 普通用户 `POST /v1/banner/apply` 落 `status="pending"` 待审；管理员可审核通过/驳回/删除。
+  - `GET /v1/meta/config` 对非管理员剔除 `sync_enabled`、`sync_token_configured`、`alert_webhook_configured`、`heartbeat_configured`。
+- **实时检测与报警**（`edge/cf_worker/src/alerts.js` + `sync.js`）：
+  - 支持 `ALERT_WEBHOOK_URL`（Discord Webhook / Telegram Bot / 飞书 / 通用 JSON POST）与 `HEARTBEAT_URL`（dead-man's switch，失败对 `hc-ping.com` 自动加 `/fail`），均走 Secret 不入 Git。
+  - 支持 `401`/`403`/`1015`/非 `429` 错误/可选 `429`/超 `stale_alert_hours` 告警、`alert_cooldown_minutes` 防刷屏、恢复通知与 `consecutive_failures` 追踪。
+- **前端同构门控**（`auth.js`、`api/index.js`、`AppSidebar.vue`、`DataTransferModal.vue`、`SyncConfigModal.vue`）：
+  - 仅管理员可见「同步与系统」与「全站数据」；新增健康/Webhook/心跳状态灯、告警参数、测试告警按钮及 Banner 审核队列。
+- **契约同步**：更新 `src/ody_runtime/api/contracts.py` 并重新生成 `contracts/api.openapi.json`。
+
+- **真实 Cloudflare 边缘 `13:30` Cron 实测通过**（Worker `6925db73-df61-4b9c-909f-96e67182173e`，无代理直连 Discord）：`last_run_at=2026-12-29T05:30:30.423Z`、`active_synced=48`、`archived_synced=50`、`channels_checked=["1233691226507575367","1234521076919308348"]`（自动轮转至下 2 频道）、`errors=[]`、`rate_limited=false`、`alert_state={consecutive_failures:0, is_failing:false}`、`next_run_in_minutes=399`（`2026-12-29T12:09:30.423Z`）；远端 D1 累计 `threads=823`（自 `658` 起 `+165`）、`authors=602`（自 `468` 起 `+134`）。
+- **双角色无头 CDP 审计**：`totalChecks: 16, failures: 0, httpErrors: 0, consoleErrors: 0, externalForbidden: 0`（已验证管理员态可见「健康/Webhook/心跳」灯与管理表单，普通成员态彻底隐藏「同步与系统」）。
+- **待处理 UI 一致性项**：本轮及前序新增的 v2 弹窗/视图（`SyncConfigModal` / `DataTransferModal` / `PreferencesModal` 等）未完全复用上游 `027c3ec`（`BannerApplicationModal` / `AdvancedFilterModal` / `AppSidebar`）的 `main.css` 类与 `<Transition>` 动效，待拍板回贴原上游视觉规范。
+
+### 2. Secret 清理与真实 Discord API 联调修复
 - 已写入规范 Secret `DISCORD_TOKEN` 并删除历史误名 Secret；`wrangler secret list` 仅余 `DISCORD_TOKEN:secret_text`。
 - 实测确认当前令牌为 User Token（`/users/@me` 返回 `200`, `bot=false`），而 `/guilds/{gid}/threads/active` 对 User Token 恒返回 `403 code 20002`（「只有机器人可以使用此端点」）。
 - 已修复 `edge/cf_worker/src/sync.js` 与 `src/ody_adapters/source/discord_rest.py` + `src/ody_runtime/roles/discover.py`：

@@ -80,7 +80,9 @@ class PersonalDataAndSnapshotTests(unittest.TestCase):
             storage.close()
 
             old_tok = os.environ.get("ODY_API_TOKEN")
+            old_admin_flag = os.environ.get("ODY_API_TOKEN_IS_ADMIN")
             os.environ["ODY_API_TOKEN"] = "secret-test"
+            os.environ["ODY_API_TOKEN_IS_ADMIN"] = "true"
             try:
                 settings = load_settings(
                     profile="balanced",
@@ -155,6 +157,10 @@ class PersonalDataAndSnapshotTests(unittest.TestCase):
                     os.environ.pop("ODY_API_TOKEN", None)
                 else:
                     os.environ["ODY_API_TOKEN"] = old_tok
+                if old_admin_flag is None:
+                    os.environ.pop("ODY_API_TOKEN_IS_ADMIN", None)
+                else:
+                    os.environ["ODY_API_TOKEN_IS_ADMIN"] = old_admin_flag
 
     def test_original_sqlite_personal_tables_import(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

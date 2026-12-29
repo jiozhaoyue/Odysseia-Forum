@@ -2,7 +2,7 @@
 
 无头、低权限、可插拔多数据库/多后端、支持多进程并发与防 429 的论坛元数据索引平台。
 
-架构提案与完整设计见 [docs/rfcs/headless-indexer-architecture.md](docs/rfcs/headless-indexer-architecture.md)，API 唯一契约真源见 [contracts/api.openapi.json](contracts/api.openapi.json)，逻辑表结构见 [contracts/schema.logical.json](contracts/schema.logical.json)。
+架构提案与完整设计见 [docs/rfcs/headless-indexer-architecture.md](docs/rfcs/headless-indexer-architecture.md)，运维/多租户 RBAC/参数/报警手册见 [docs/operations-and-rbac.md](docs/operations-and-rbac.md)，API 唯一契约真源见 [contracts/api.openapi.json](contracts/api.openapi.json)，逻辑表结构见 [contracts/schema.logical.json](contracts/schema.logical.json)。
 
 ## 架构概览
 

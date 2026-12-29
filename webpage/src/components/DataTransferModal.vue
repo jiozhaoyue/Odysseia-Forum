@@ -19,7 +19,7 @@
           <section class="space-y-2.5">
             <h4 class="font-semibold text-white text-sm">导出 JSON 备份</h4>
             <p class="text-discord-muted">兼容格式：odysseia-backup-v2、原版 Odysseia-Forum v1 表结构与 odysseia-crawler 书单。</p>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div class="grid gap-2" :class="auth.isAdmin ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-1 sm:grid-cols-2'">
               <button
                 class="px-3 py-2.5 rounded-lg bg-discord-element hover:bg-discord-primary/20 border border-white/10 text-gray-100 flex items-center justify-center gap-1.5"
                 @click="doExport('personal')"
@@ -33,6 +33,7 @@
                 <AppIcon name="download" size-class="w-3.5 h-3.5" /> 仅书单
               </button>
               <button
+                v-if="auth.isAdmin"
                 class="px-3 py-2.5 rounded-lg bg-discord-primary hover:bg-discord-hover text-white flex items-center justify-center gap-1.5 font-medium"
                 @click="doExport('all')"
               >
@@ -91,10 +92,12 @@
 import { ref } from 'vue'
 import AppIcon from './AppIcon.vue'
 import { useAppStore } from '../stores/app'
+import { useAuthStore } from '../stores/auth'
 import { exportSiteData, importSiteData } from '../api'
 import { downloadJsonFile } from '../utils'
 
 const store = useAppStore()
+const auth = useAuthStore()
 const mode = ref('merge')
 const remapOwner = ref(true)
 const parsedPayload = ref(null)

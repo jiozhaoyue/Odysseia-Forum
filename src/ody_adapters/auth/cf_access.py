@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from ody_adapters.auth.roles import resolve_admin_roles
 from ody_core.models import Principal
 
 
@@ -74,8 +75,10 @@ class CloudflareAccessAuthProvider:
         subject = str(payload.get("sub") or payload.get("email") or "")
         if not subject:
             return None
+        email = str(payload.get("email") or "")
         return Principal(
             subject=subject,
             provider=self.name,
-            display_name=str(payload.get("email") or subject),
+            display_name=email or subject,
+            roles=resolve_admin_roles(subject=subject, email=email),
         )

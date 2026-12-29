@@ -75,7 +75,7 @@
           <AppIcon name="settings" size-class="w-[18px] h-[18px]" />
           <span>偏好设置</span>
         </button>
-        <button class="nav-btn nav-btn-inactive" @click="store.syncModalVisible = true; store.toggleSidebar(false)">
+        <button v-if="auth.isAdmin" class="nav-btn nav-btn-inactive" @click="store.syncModalVisible = true; store.toggleSidebar(false)">
           <AppIcon name="tune" size-class="w-[18px] h-[18px]" />
           <span>同步与系统</span>
         </button>
@@ -123,7 +123,7 @@
       <div v-if="auth.user" class="flex items-center gap-2.5">
         <div class="flex-1 min-w-0">
           <div class="text-xs font-bold text-white truncate">{{ auth.user.global_name || auth.user.name || auth.user.id }}</div>
-          <div class="text-[10px] text-discord-muted truncate">{{ auth.user.provider === 'cf_access' ? 'Cloudflare Access' : auth.user.provider }}</div>
+          <div class="text-[10px] text-discord-muted truncate">{{ auth.user.provider === 'cf_access' ? 'Cloudflare Access' : auth.user.provider }}{{ auth.isAdmin ? ' · 管理员' : '' }}</div>
         </div>
         <button
           v-if="auth.user.provider !== 'cf_access'"

@@ -37,6 +37,25 @@
                 >
                   {{ form.enabled ? '自动同步已开启' : '自动同步已暂停' }}
                 </span>
+                <span
+                  v-if="adminStatus"
+                  class="px-2 py-0.5 rounded-full text-[11px] font-medium"
+                  :class="adminStatus.healthy ? 'bg-emerald-500/20 text-emerald-300' : 'bg-red-500/20 text-red-300'"
+                >
+                  {{ adminStatus.healthy ? '健康' : (adminStatus.stale ? '超时未同步' : `异常(${adminStatus.consecutive_failures})`) }}
+                </span>
+                <span
+                  class="px-2 py-0.5 rounded-full text-[11px] font-medium"
+                  :class="meta.alert_webhook_configured ? 'bg-sky-500/20 text-sky-300' : 'bg-white/10 text-discord-muted'"
+                >
+                  {{ meta.alert_webhook_configured ? 'Webhook 已配' : 'Webhook 未配' }}
+                </span>
+                <span
+                  class="px-2 py-0.5 rounded-full text-[11px] font-medium"
+                  :class="meta.heartbeat_configured ? 'bg-sky-500/20 text-sky-300' : 'bg-white/10 text-discord-muted'"
+                >
+                  {{ meta.heartbeat_configured ? '心跳已配' : '心跳未配' }}
+                </span>
               </div>
               <button
                 type="button"
@@ -206,6 +225,98 @@
             </div>
           </section>
 
+          <hr class="border-white/10">
+
+          <!-- Monitoring & Alerting -->
+          <section class="space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <h4 class="font-semibold text-white text-sm">实时检测与报警</h4>
+              <button
+                type="button"
+                :disabled="testingAlert"
+                class="px-3 py-1 rounded-lg bg-discord-element hover:bg-discord-primary/30 border border-white/10 text-gray-200 disabled:opacity-50"
+                @click="sendTestAlert"
+              >
+                {{ testingAlert ? '发送中...' : '发送测试告警' }}
+              </button>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label class="flex items-center gap-2 text-gray-200 cursor-pointer">
+                <input v-model="form.settings.alert_enabled" type="checkbox"> 启用异常/恢复 Webhook 报警
+              </label>
+              <label class="flex items-center gap-2 text-gray-200 cursor-pointer">
+                <input v-model="form.settings.alert_on_429" type="checkbox"> 触发 429 限流时也发送提醒
+              </label>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-discord-muted mb-1">告警冷却（分钟）</label>
+                <input v-model.number="form.settings.alert_cooldown_minutes" type="number" min="1" max="1440" class="filter-input">
+              </div>
+              <div>
+                <label class="block text-discord-muted mb-1">超时未成功告警阈值（小时）</label>
+                <input v-model.number="form.settings.stale_alert_hours" type="number" min="1" max="168" class="filter-input">
+              </div>
+            </div>
+            <p class="text-[11px] text-discord-muted">
+              告警地址与死信心跳 URL 仅通过 Secret（ALERT_WEBHOOK_URL / HEARTBEAT_URL）注入，不在页面回显。
+            </p>
+          </section>
+
+          <hr class="border-white/10">
+
+          <!-- Banner Moderation -->
+          <section class="space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <h4 class="font-semibold text-white text-sm">Banner 审核队列（{{ bannerItems.length }}）</h4>
+              <button
+                type="button"
+                class="px-2.5 py-1 rounded bg-discord-element text-discord-muted hover:text-white"
+                @click="loadAdminExtras"
+              >
+                刷新
+              </button>
+            </div>
+            <div v-if="!bannerItems.length" class="text-[11px] text-discord-muted">暂无 Banner 申请记录。</div>
+            <div v-else class="space-y-2">
+              <div
+                v-for="b in bannerItems.slice(0, 10)"
+                :key="b.banner_id"
+                class="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-discord-element/60 border border-white/10"
+              >
+                <div class="min-w-0">
+                  <div class="text-gray-200 truncate">{{ b.title || b.thread_id }}</div>
+                  <div class="text-[10px] text-discord-muted truncate">{{ b.status }} · 申请人 {{ b.applicant_id || '-' }}</div>
+                </div>
+                <div class="flex items-center gap-1.5 flex-shrink-0">
+                  <button
+                    v-if="b.status !== 'approved'"
+                    type="button"
+                    class="px-2 py-1 rounded bg-emerald-600/80 hover:bg-emerald-500 text-white text-[11px]"
+                    @click="reviewBanner(b.banner_id, 'approved')"
+                  >
+                    通过
+                  </button>
+                  <button
+                    v-if="b.status === 'pending'"
+                    type="button"
+                    class="px-2 py-1 rounded bg-amber-600/80 hover:bg-amber-500 text-white text-[11px]"
+                    @click="reviewBanner(b.banner_id, 'rejected')"
+                  >
+                    驳回
+                  </button>
+                  <button
+                    type="button"
+                    class="px-2 py-1 rounded bg-red-600/70 hover:bg-red-500 text-white text-[11px]"
+                    @click="removeBanner(b.banner_id)"
+                  >
+                    删除
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
           <p v-if="statusMsg" :class="statusError ? 'text-discord-red' : 'text-emerald-400'">{{ statusMsg }}</p>
 
           <div class="flex flex-wrap justify-end gap-2 pt-2 border-t border-white/10">
@@ -234,11 +345,23 @@
 import { ref, reactive, computed, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import { useAppStore } from '../stores/app'
-import { getSyncConfig, saveSyncConfig, triggerSync } from '../api'
+import {
+  getSyncConfig,
+  saveSyncConfig,
+  triggerSync,
+  getAdminStatus,
+  testAlertWebhook,
+  getAdminBanners,
+  moderateBanner,
+  deleteAdminBanner,
+} from '../api'
 
 const store = useAppStore()
 const saving = ref(false)
 const triggering = ref(false)
+const testingAlert = ref(false)
+const adminStatus = ref(null)
+const bannerItems = ref([])
 const statusMsg = ref('')
 const statusError = ref(false)
 const authModeChoice = ref('')
@@ -247,6 +370,8 @@ const channelIdsText = ref('')
 
 const meta = reactive({
   token_configured: false,
+  alert_webhook_configured: false,
+  heartbeat_configured: false,
   last_run_at: null,
   next_run_text: '',
   last_result: {},
@@ -278,6 +403,10 @@ const form = reactive({
     available_tags_limit: 100,
     refresh_cooldown_s: 180,
     refresh_batch_limit: 20,
+    alert_enabled: true,
+    alert_cooldown_minutes: 60,
+    stale_alert_hours: 14,
+    alert_on_429: false,
   },
 })
 
@@ -316,6 +445,8 @@ function applyConfig(cfg) {
     Object.assign(form.settings, cfg.settings)
   }
   meta.token_configured = Boolean(cfg.token_configured)
+  meta.alert_webhook_configured = Boolean(cfg.alert_webhook_configured)
+  meta.heartbeat_configured = Boolean(cfg.heartbeat_configured)
   meta.last_run_at = cfg.last_run_at || null
   meta.last_result = cfg.last_result || {}
   meta.progress = cfg.progress || null
@@ -329,17 +460,53 @@ function onAuthChoiceChange() {
   else if (authModeChoice.value === 'Bot') form.auth_prefix = 'Bot'
 }
 
+async function loadAdminExtras() {
+  const [st, bn] = await Promise.all([getAdminStatus(), getAdminBanners()])
+  if (st) adminStatus.value = st
+  if (bn && Array.isArray(bn.items)) bannerItems.value = bn.items
+}
+
 watch(() => store.syncModalVisible, async (visible) => {
   if (!visible) return
   statusMsg.value = ''
-  const cfg = await getSyncConfig()
+  const [cfg] = await Promise.all([getSyncConfig(), loadAdminExtras()])
   if (cfg) {
     applyConfig(cfg)
   } else {
     statusError.value = true
-    statusMsg.value = '加载同步配置失败，请检查会话状态'
+    statusMsg.value = '无管理员权限或加载同步配置失败'
   }
 })
+
+async function sendTestAlert() {
+  testingAlert.value = true
+  statusMsg.value = ''
+  const res = await testAlertWebhook()
+  testingAlert.value = false
+  if (res?.sent) {
+    statusError.value = false
+    statusMsg.value = '测试告警已发送'
+  } else {
+    statusError.value = true
+    statusMsg.value = `测试告警未发送（${res?.reason || res?.error || '请确认已配置 ALERT_WEBHOOK_URL Secret'}）`
+  }
+}
+
+async function reviewBanner(bannerId, status) {
+  const res = await moderateBanner(bannerId, status)
+  if (res) {
+    store.showToast(status === 'approved' ? '已通过 Banner' : '已驳回 Banner')
+    await Promise.all([loadAdminExtras(), store.loadBanners()])
+  }
+}
+
+async function removeBanner(bannerId) {
+  const res = await deleteAdminBanner(bannerId)
+  if (res?.ok) {
+    store.showToast('已删除 Banner')
+    await Promise.all([loadAdminExtras(), store.loadBanners()])
+  }
+}
 
 async function persist(extra = {}) {
   saving.value = true

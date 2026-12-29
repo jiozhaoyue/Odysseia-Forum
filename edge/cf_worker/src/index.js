@@ -35,7 +35,25 @@ import {
   tokenizeQuery,
   asStrList,
 } from "./helpers.js";
+import { sendAlertWebhook } from "./alerts.js";
 import { loadSyncConfig, runScheduledIndexSync, saveSyncConfig } from "./sync.js";
+
+function isAdmin(principal) {
+  return Boolean(principal && Array.isArray(principal.roles) && principal.roles.includes("admin"));
+}
+
+function resolveAdminRoles({ subject = "", email = "", discordRoles = [] }, env) {
+  const cleanSub = String(subject || "").trim();
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  const adminEmails = new Set(asStrList(env.ADMIN_EMAILS || "").map((s) => s.toLowerCase()));
+  const adminUsers = new Set(asStrList(env.ADMIN_USER_IDS || ""));
+  const adminRoleIds = new Set(asStrList(env.ADMIN_ROLE_IDS || ""));
+  const matched =
+    (cleanEmail && adminEmails.has(cleanEmail)) ||
+    (cleanSub && adminUsers.has(cleanSub)) ||
+    (Array.isArray(discordRoles) && discordRoles.some((r) => adminRoleIds.has(String(r))));
+  return matched ? ["admin"] : [];
+}
 
 const memoryRoleCache = new Map();
 const refreshCooldown = new Map();
@@ -112,7 +130,8 @@ async function verifyCfAccessJwt(token, env) {
 
   const subject = String(payload.sub || email || "");
   if (!subject) return null;
-  return { subject, provider: "cf_access", display_name: email || subject, roles: [] };
+  const roles = resolveAdminRoles({ subject, email }, env);
+  return { subject, provider: "cf_access", display_name: email || subject, roles };
 }
 
 async function verifyHs256Jwt(token, secret) {
@@ -138,34 +157,50 @@ async function verifyHs256Jwt(token, secret) {
   return payload;
 }
 
-async function hasDiscordRoleCached(env, userId) {
-  if (!env.BOT_TOKEN || !env.GUILD_ID || !env.ROLE_IDS) return true;
+async function getDiscordAccessCached(env, userId) {
+  const adminUsers = new Set(asStrList(env.ADMIN_USER_IDS || ""));
+  const isUidAdmin = adminUsers.has(String(userId));
+  const needRoleLookup = Boolean(env.BOT_TOKEN && env.GUILD_ID && (env.ROLE_IDS || env.ADMIN_ROLE_IDS));
+  if (!needRoleLookup) {
+    return { ok: true, isAdmin: isUidAdmin };
+  }
   const ttlS = Number(env.DISCORD_ROLE_CACHE_TTL_S || 21600);
-  const cacheKey = `role:${env.GUILD_ID}:${userId}`;
+  const cacheKey = `role:v2:${env.GUILD_ID}:${userId}`;
   if (env.ROLE_CACHE) {
     const cached = await env.ROLE_CACHE.get(cacheKey);
-    if (cached === "1") return true;
-    if (cached === "0") return false;
+    if (cached) {
+      const parsed = safeJsonParse(cached, null);
+      if (parsed && typeof parsed.ok === "boolean") {
+        return { ok: parsed.ok, isAdmin: Boolean(parsed.isAdmin) || isUidAdmin };
+      }
+    }
   } else {
     const hit = memoryRoleCache.get(cacheKey);
-    if (hit && hit.exp > Date.now()) return hit.ok;
+    if (hit && hit.exp > Date.now()) {
+      return { ok: hit.ok, isAdmin: hit.isAdmin || isUidAdmin };
+    }
   }
   const res = await fetch(`https://discord.com/api/v10/guilds/${env.GUILD_ID}/members/${userId}`, {
     headers: { Authorization: `Bot ${env.BOT_TOKEN}` },
   });
   let ok = false;
+  let roleAdmin = false;
   if (res.ok) {
     const member = await res.json();
-    const allowed = new Set(asStrList(env.ROLE_IDS));
-    ok = Array.isArray(member.roles) && member.roles.some((r) => allowed.has(r));
+    const memberRoles = Array.isArray(member.roles) ? member.roles.map(String) : [];
+    const allowed = new Set(asStrList(env.ROLE_IDS || ""));
+    const adminRoleIds = new Set(asStrList(env.ADMIN_ROLE_IDS || ""));
+    roleAdmin = adminRoleIds.size > 0 && memberRoles.some((r) => adminRoleIds.has(r));
+    ok = allowed.size === 0 ? true : (roleAdmin || memberRoles.some((r) => allowed.has(r)));
   }
   const effectiveTtl = ok ? ttlS : 300;
+  const val = { ok, isAdmin: roleAdmin };
   if (env.ROLE_CACHE) {
-    await env.ROLE_CACHE.put(cacheKey, ok ? "1" : "0", { expirationTtl: effectiveTtl });
+    await env.ROLE_CACHE.put(cacheKey, JSON.stringify(val), { expirationTtl: effectiveTtl });
   } else {
-    memoryRoleCache.set(cacheKey, { ok, exp: Date.now() + effectiveTtl * 1000 });
+    memoryRoleCache.set(cacheKey, { ...val, exp: Date.now() + effectiveTtl * 1000 });
   }
-  return ok;
+  return { ok, isAdmin: roleAdmin || isUidAdmin };
 }
 
 async function authenticate(request, env) {
@@ -178,14 +213,27 @@ async function authenticate(request, env) {
   }
 
   if (mode === "api_token") {
+    const expectedAdmin = String(env.ADMIN_API_TOKEN || "").trim();
     const expected = String(env.API_TOKEN || "").trim();
-    if (!expected) return null;
+    if (!expected && !expectedAdmin) return null;
     const auth = request.headers.get("Authorization") || "";
     const candidate = (auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : "")
       || (request.headers.get("X-API-Key") || "").trim()
       || getCookie(request, "ody_token").trim();
-    if (!candidate || !timingSafeEqual(candidate, expected)) return null;
-    return { subject: "owner", provider: "api_token", display_name: "Owner", roles: [] };
+    if (!candidate) return null;
+    if (expectedAdmin && timingSafeEqual(candidate, expectedAdmin)) {
+      return { subject: "admin", provider: "api_token", display_name: "Admin", roles: ["admin"] };
+    }
+    if (expected && timingSafeEqual(candidate, expected)) {
+      const apiTokenIsAdmin = !expectedAdmin && String(env.API_TOKEN_IS_ADMIN || "").toLowerCase() === "true";
+      return {
+        subject: apiTokenIsAdmin ? "admin" : "user",
+        provider: "api_token",
+        display_name: apiTokenIsAdmin ? "Admin" : "Member",
+        roles: apiTokenIsAdmin ? ["admin"] : [],
+      };
+    }
+    return null;
   }
 
   if (mode === "discord_oauth_cached") {
@@ -196,8 +244,15 @@ async function authenticate(request, env) {
     const payload = await verifyHs256Jwt(token, env.JWT_SECRET);
     if (!payload) return null;
     const uid = String(payload.id || payload.sub || "");
-    if (!uid || !(await hasDiscordRoleCached(env, uid))) return null;
-    return { subject: uid, provider: "discord_oauth_cached", display_name: String(payload.username || uid), roles: [] };
+    if (!uid) return null;
+    const access = await getDiscordAccessCached(env, uid);
+    if (!access.ok) return null;
+    return {
+      subject: uid,
+      provider: "discord_oauth_cached",
+      display_name: String(payload.username || uid),
+      roles: access.isAdmin ? ["admin"] : [],
+    };
   }
 
   return null;
@@ -758,13 +813,24 @@ async function handlePersonalRoutes(url, request, env, principal, runtimeCfg) {
     const cover = String(body.cover_image_url || "").trim();
     if (!tid || !cover) return jsonResponse({ detail: "thread_id and cover_image_url required" }, 400, request, env);
     const bid = `bn-${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
-    await db.prepare("INSERT INTO banner_items (banner_id, thread_id, title, cover_image_url, target_scope, applicant_id, status, display_order, created_at) VALUES (?,?,?,?,?,?,'approved',0,?)")
-      .bind(bid, tid, String(body.title || ""), cover, String(body.target_scope || "global"), uid, nowIso()).run();
-    return jsonResponse({ success: true, message: "已添加 Banner", application_id: bid, banner_id: bid }, 200, request, env);
+    const bannerStatus = isAdmin(principal) ? "approved" : "pending";
+    await db.prepare("INSERT INTO banner_items (banner_id, thread_id, title, cover_image_url, target_scope, applicant_id, status, display_order, created_at) VALUES (?,?,?,?,?,?,?,?,?)")
+      .bind(bid, tid, String(body.title || ""), cover, String(body.target_scope || "global"), uid, bannerStatus, 0, nowIso()).run();
+    return jsonResponse({
+      success: true,
+      message: bannerStatus === "approved" ? "已添加 Banner" : "已提交 Banner 申请，等待管理员审核",
+      status: bannerStatus,
+      application_id: bid,
+      banner_id: bid,
+    }, 200, request, env);
   }
 
   if (path === "/v1/data/export" && method === "GET") {
     const scope = url.searchParams.get("scope") || "personal";
+    const admin = isAdmin(principal);
+    if (["all", "index", "banners"].includes(scope) && !admin) {
+      return jsonResponse({ detail: "Admin privilege required" }, 403, request, env);
+    }
     const d = {};
     if (["all", "personal", "booklists"].includes(scope)) {
       const bls = (await db.prepare("SELECT * FROM booklists WHERE owner_id = ? OR is_public = 1 ORDER BY created_at ASC").bind(uid).all()).results || [];
@@ -786,19 +852,19 @@ async function handlePersonalRoutes(url, request, env, principal, runtimeCfg) {
       const upr = await db.prepare("SELECT * FROM user_update_preferences WHERE user_id = ?").bind(uid).all();
       d.user_update_preferences = (upr.results || []).map((r) => ({ user_id: String(r.user_id), thread_id: String(r.thread_id), auto_sync: Boolean(r.auto_sync), no_remind: Boolean(r.no_remind) }));
     }
-    if (["all", "personal", "banners"].includes(scope)) {
+    if (admin && ["all", "banners"].includes(scope)) {
       d.banners = (await db.prepare("SELECT * FROM banner_items ORDER BY display_order ASC").all()).results || [];
     }
-    if (["all", "index"].includes(scope)) {
+    if (admin && ["all", "index"].includes(scope)) {
       d.channels = (await db.prepare("SELECT * FROM channels ORDER BY channel_id ASC").all()).results || [];
       d.authors = (await db.prepare("SELECT * FROM authors ORDER BY author_id ASC").all()).results || [];
       const tRows = (await db.prepare("SELECT * FROM threads ORDER BY thread_id ASC").all()).results || [];
       const tTags = await fetchTagsByThreadIds(db, tRows.map((t) => String(t.thread_id)));
       d.threads = tRows.map((t) => formatThreadSummary(t, tTags.get(String(t.thread_id)) || []));
     }
-    if (scope === "all") {
-      // Non-secret runtime configuration only (never exports DISCORD_TOKEN or API_TOKEN).
-      const { token_configured: _tc, ...safeCfg } = runtimeCfg;
+    if (admin && scope === "all") {
+      // Non-secret runtime configuration only (never exports DISCORD_TOKEN, API_TOKEN, or webhook URLs).
+      const { token_configured: _tc, alert_webhook_configured: _ac, heartbeat_configured: _hc, ...safeCfg } = runtimeCfg;
       d.sync_config = safeCfg;
     }
     return jsonResponse({ format: BACKUP_FORMAT, compatible_with: COMPATIBLE_FORMATS, exported_at: nowIso(), scope, data: d }, 200, request, env);
@@ -809,6 +875,10 @@ async function handlePersonalRoutes(url, request, env, principal, runtimeCfg) {
     const remapOwner = url.searchParams.get("remap_owner") !== "false";
     const raw = await request.json();
     const norm = normalizeBackup(raw, remapOwner ? uid : null, defaultMarkers);
+    const admin = isAdmin(principal);
+    if (!admin && (norm.sync_config || norm.banners.length)) {
+      return jsonResponse({ detail: "Admin privilege required to import sync_config or banners" }, 403, request, env);
+    }
     const stmts = [];
     if (mode === "replace") {
       if (norm.booklists.length || norm.booklist_items.length) {
@@ -819,7 +889,7 @@ async function handlePersonalRoutes(url, request, env, principal, runtimeCfg) {
       if (norm.thread_follows.length) stmts.push(db.prepare("DELETE FROM thread_follows WHERE user_id = ?").bind(uid));
       if (norm.user_search_preferences.length) stmts.push(db.prepare("DELETE FROM user_search_preferences WHERE user_id = ?").bind(uid));
       if (norm.user_update_preferences.length) stmts.push(db.prepare("DELETE FROM user_update_preferences WHERE user_id = ?").bind(uid));
-      if (norm.banners.length) stmts.push(db.prepare("DELETE FROM banner_items WHERE applicant_id = ?").bind(uid));
+      if (admin && norm.banners.length) stmts.push(db.prepare("DELETE FROM banner_items WHERE applicant_id = ?").bind(uid));
     }
     for (const b of norm.booklists) {
       stmts.push(db.prepare(
@@ -1066,6 +1136,16 @@ export default {
 
     if (url.pathname === "/v1/meta/config" && request.method === "GET") {
       const s = runtimeCfg.settings;
+      const features = {
+        r2_enabled: Boolean(env.COVERS),
+        archive_enabled: true,
+      };
+      if (isAdmin(principal)) {
+        features.sync_enabled = runtimeCfg.enabled;
+        features.sync_token_configured = runtimeCfg.token_configured;
+        features.alert_webhook_configured = runtimeCfg.alert_webhook_configured;
+        features.heartbeat_configured = runtimeCfg.heartbeat_configured;
+      }
       return jsonResponse({
         site_title: s.site_title,
         auth_mode: env.AUTH_MODE || "cf_access",
@@ -1079,12 +1159,7 @@ export default {
           ucb_pool_size: s.ucb_pool_size,
         },
         channel_mappings: s.channel_mappings,
-        features: {
-          r2_enabled: Boolean(env.COVERS),
-          sync_enabled: runtimeCfg.enabled,
-          sync_token_configured: runtimeCfg.token_configured,
-          archive_enabled: true,
-        },
+        features,
       }, 200, request, env);
     }
 
@@ -1124,18 +1199,86 @@ export default {
       return jsonResponse({ tags: res.results || [] }, 200, request, env);
     }
 
-    if (url.pathname === "/v1/sync/config" && request.method === "GET") {
-      return jsonResponse(runtimeCfg, 200, request, env);
-    }
-
-    if (url.pathname === "/v1/sync/config" && request.method === "PUT") {
+    // Admin-only sync, monitoring, alerting & moderation endpoints (strict fail-closed RBAC)
+    if (url.pathname === "/v1/sync/config" && (request.method === "GET" || request.method === "PUT")) {
+      if (!isAdmin(principal)) return jsonResponse({ detail: "Admin privilege required" }, 403, request, env);
+      if (request.method === "GET") return jsonResponse(runtimeCfg, 200, request, env);
       const body = await request.json();
       return jsonResponse(await saveSyncConfig(env, body), 200, request, env);
     }
 
     if (url.pathname === "/v1/sync/trigger" && request.method === "POST") {
+      if (!isAdmin(principal)) return jsonResponse({ detail: "Admin privilege required" }, 403, request, env);
       const force = url.searchParams.get("force") !== "0";
       return jsonResponse(await runScheduledIndexSync(env, { force }), 200, request, env);
+    }
+
+    if (url.pathname === "/v1/admin/status" && request.method === "GET") {
+      if (!isAdmin(principal)) return jsonResponse({ detail: "Admin privilege required" }, 403, request, env);
+      const [tRow, aRow, pRow] = await Promise.all([
+        env.DB.prepare("SELECT COUNT(*) AS cnt FROM threads WHERE is_deleted = 0").first().catch(() => ({ cnt: 0 })),
+        env.DB.prepare("SELECT COUNT(*) AS cnt FROM authors").first().catch(() => ({ cnt: 0 })),
+        env.DB.prepare("SELECT COUNT(*) AS cnt FROM banner_items WHERE status = 'pending'").first().catch(() => ({ cnt: 0 })),
+      ]);
+      const alertState = runtimeCfg.last_result?.alert_state || {};
+      const staleHours = Math.max(1, Number(runtimeCfg.settings.stale_alert_hours || 14));
+      const lastSuccessMs = alertState.last_success_at ? Date.parse(alertState.last_success_at) : 0;
+      const stale = Boolean(lastSuccessMs > 0 && (Date.now() - lastSuccessMs) > staleHours * 3600 * 1000);
+      return jsonResponse({
+        healthy: !alertState.is_failing && !stale,
+        stale,
+        consecutive_failures: Number(alertState.consecutive_failures || 0),
+        last_success_at: alertState.last_success_at || null,
+        last_run_at: runtimeCfg.last_run_at,
+        next_run_after_ms: runtimeCfg.next_run_after_ms,
+        last_error_summary: alertState.last_error_summary || "",
+        token_configured: runtimeCfg.token_configured,
+        alert_webhook_configured: runtimeCfg.alert_webhook_configured,
+        heartbeat_configured: runtimeCfg.heartbeat_configured,
+        progress: runtimeCfg.progress || null,
+        counts: {
+          threads: Number(tRow?.cnt || 0),
+          authors: Number(aRow?.cnt || 0),
+          pending_banners: Number(pRow?.cnt || 0),
+        },
+        last_result: runtimeCfg.last_result || {},
+      }, 200, request, env);
+    }
+
+    if (url.pathname === "/v1/admin/alert/test" && request.method === "POST") {
+      if (!isAdmin(principal)) return jsonResponse({ detail: "Admin privilege required" }, 403, request, env);
+      const outcome = await sendAlertWebhook(env, {
+        severity: "ok",
+        title: "Odysseia 测试告警通知",
+        message: `管理员 ${principal.display_name || principal.subject} 发起的测试通知，链路正常。`,
+        meta: { source: "manual_test" },
+      });
+      return jsonResponse(outcome, outcome.sent ? 200 : 502, request, env);
+    }
+
+    if (url.pathname === "/v1/admin/banners" && request.method === "GET") {
+      if (!isAdmin(principal)) return jsonResponse({ detail: "Admin privilege required" }, 403, request, env);
+      const stFilter = (url.searchParams.get("status") || "").trim();
+      const res = stFilter
+        ? await env.DB.prepare("SELECT * FROM banner_items WHERE status = ? ORDER BY created_at DESC").bind(stFilter).all()
+        : await env.DB.prepare("SELECT * FROM banner_items ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at DESC").all();
+      return jsonResponse({ items: res.results || [] }, 200, request, env);
+    }
+
+    if (url.pathname.startsWith("/v1/admin/banners/") && (request.method === "PATCH" || request.method === "DELETE")) {
+      if (!isAdmin(principal)) return jsonResponse({ detail: "Admin privilege required" }, 403, request, env);
+      const bid = decodeURIComponent(url.pathname.slice("/v1/admin/banners/".length));
+      if (request.method === "DELETE") {
+        await env.DB.prepare("DELETE FROM banner_items WHERE banner_id = ?").bind(bid).run();
+        return jsonResponse({ ok: true, banner_id: bid }, 200, request, env);
+      }
+      const body = await request.json();
+      const nextStatus = ["approved", "rejected", "pending"].includes(body.status) ? body.status : null;
+      if (!nextStatus) return jsonResponse({ detail: "invalid status" }, 400, request, env);
+      await env.DB.prepare("UPDATE banner_items SET status = ? WHERE banner_id = ?").bind(nextStatus, bid).run();
+      const updated = await env.DB.prepare("SELECT * FROM banner_items WHERE banner_id = ?").bind(bid).first();
+      if (!updated) return jsonResponse({ detail: "Not found" }, 404, request, env);
+      return jsonResponse(updated, 200, request, env);
     }
 
     if (url.pathname === "/v1/search" && request.method === "POST") {

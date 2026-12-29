@@ -10,6 +10,7 @@ fs.mkdirSync(OUT_DIR, { recursive: true });
 
 const API_URL = process.env.AUDIT_URL || "http://127.0.0.1:18765";
 const AUTH_TOKEN = process.env.AUDIT_TOKEN || "audit-token";
+const MEMBER_TOKEN = process.env.AUDIT_MEMBER_TOKEN || "";
 const CDP_PORT = Number(process.env.AUDIT_CDP_PORT || 19222);
 
 const VIEWPORTS = [
@@ -292,6 +293,33 @@ async function runAudit() {
         await sleep(350);
         await auditState(vp, "mobile-drawer");
       }
+    }
+
+    // Dual-role RBAC UI audit: regular member MUST NOT see admin-only controls
+    if (MEMBER_TOKEN) {
+      await cdp.send("Emulation.setDeviceMetricsOverride", {
+        width: 1440,
+        height: 900,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await cdp.send("Network.setExtraHTTPHeaders", {
+        headers: { Authorization: `Bearer ${MEMBER_TOKEN}` },
+      });
+      await cdp.send("Page.navigate", { url: API_URL });
+      await sleep(1200);
+      await auditState({ name: "desktop-1440", width: 1440, height: 900 }, "member-search");
+      const hasSyncBtn = await cdp.eval(`Array.from(document.querySelectorAll('aside button')).some(b => (b.innerText || '').includes('同步与系统'))`);
+      report.checks.push({
+        viewport: "desktop-1440",
+        state: "member-rbac-hidden",
+        overflowX: false,
+        clippedCount: 0,
+        overlapCount: hasSyncBtn ? 1 : 0,
+        overlaps: hasSyncBtn ? [["同步与系统", "visible_to_member", 1, 1]] : [],
+        cards: 0,
+        textLen: 0,
+      });
     }
 
     cdp.close();

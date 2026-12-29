@@ -389,28 +389,100 @@
     },
     "/v1/sync/config": {
       "get": {
-        "summary": "Get runtime-tunable sync and ranking config",
+        "summary": "Get runtime-tunable sync and ranking config (admin only)",
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "403": {
+            "description": "Forbidden"
           }
         }
       },
       "put": {
-        "summary": "Hot-update runtime-tunable sync and ranking config",
+        "summary": "Hot-update runtime-tunable sync and ranking config (admin only)",
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "403": {
+            "description": "Forbidden"
           }
         }
       }
     },
     "/v1/sync/trigger": {
       "post": {
-        "summary": "Trigger one scheduled sync cycle immediately",
+        "summary": "Trigger one scheduled sync cycle immediately (admin only)",
         "responses": {
           "200": {
             "description": "OK"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/v1/admin/status": {
+      "get": {
+        "summary": "Live sync health, failure count, alert and progress status (admin only)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/v1/admin/alert/test": {
+      "post": {
+        "summary": "Send a test alert webhook notification (admin only)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/v1/admin/banners": {
+      "get": {
+        "summary": "List all banners including pending submissions (admin only)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/v1/admin/banners/{banner_id}": {
+      "patch": {
+        "summary": "Approve/reject banner submission (admin only)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete banner entry (admin only)",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "403": {
+            "description": "Forbidden"
           }
         }
       }

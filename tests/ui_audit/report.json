@@ -1,6 +1,6 @@
 {
   "url": "http://127.0.0.1:18765",
-  "timestamp": "2026-12-29T05:18:17.940Z",
+  "timestamp": "2026-12-29T05:29:35.997Z",
   "consoleErrors": [],
   "httpErrors": [],
   "externalRequests": [],
@@ -16,8 +16,8 @@
       "clipped": [],
       "overlapCount": 0,
       "overlaps": [],
-      "cards": 12,
-      "textLen": 1311
+      "cards": 8,
+      "textLen": 683
     },
     {
       "viewport": "desktop-1440",
@@ -30,8 +30,8 @@
       "clipped": [],
       "overlapCount": 0,
       "overlaps": [],
-      "cards": 12,
-      "textLen": 1402
+      "cards": 8,
+      "textLen": 742
     },
     {
       "viewport": "desktop-1440",
@@ -44,8 +44,8 @@
       "clipped": [],
       "overlapCount": 0,
       "overlaps": [],
-      "cards": 12,
-      "textLen": 1299
+      "cards": 8,
+      "textLen": 671
     },
     {
       "viewport": "desktop-1440",
@@ -58,8 +58,8 @@
       "clipped": [],
       "overlapCount": 0,
       "overlaps": [],
-      "cards": 12,
-      "textLen": 1359
+      "cards": 8,
+      "textLen": 731
     },
     {
       "viewport": "desktop-1440",
@@ -73,7 +73,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 171
+      "textLen": 166
     },
     {
       "viewport": "desktop-1440",
@@ -87,7 +87,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 185
+      "textLen": 180
     },
     {
       "viewport": "desktop-1440",
@@ -101,7 +101,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 211
+      "textLen": 206
     },
     {
       "viewport": "desktop-1440",
@@ -115,7 +115,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 333
+      "textLen": 328
     },
     {
       "viewport": "desktop-1440",
@@ -129,7 +129,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 383
+      "textLen": 378
     },
     {
       "viewport": "desktop-1440",
@@ -143,7 +143,7 @@
       "overlapCount": 0,
       "overlaps": [],
       "cards": 0,
-      "textLen": 596
+      "textLen": 818
     },
     {
       "viewport": "laptop-1024",
@@ -156,8 +156,8 @@
       "clipped": [],
       "overlapCount": 0,
       "overlaps": [],
-      "cards": 12,
-      "textLen": 1339
+      "cards": 8,
+      "textLen": 709
     },
     {
       "viewport": "tablet-768",
@@ -170,8 +170,8 @@
       "clipped": [],
       "overlapCount": 0,
       "overlaps": [],
-      "cards": 12,
-      "textLen": 1339
+      "cards": 8,
+      "textLen": 709
     },
     {
       "viewport": "mobile-390",
@@ -184,8 +184,8 @@
       "clipped": [],
       "overlapCount": 0,
       "overlaps": [],
-      "cards": 12,
-      "textLen": 1339
+      "cards": 8,
+      "textLen": 709
     },
     {
       "viewport": "mobile-390",
@@ -198,8 +198,32 @@
       "clipped": [],
       "overlapCount": 0,
       "overlaps": [],
-      "cards": 12,
-      "textLen": 1339
+      "cards": 8,
+      "textLen": 709
+    },
+    {
+      "viewport": "desktop-1440",
+      "state": "member-search",
+      "screenshot": "desktop-1440__member-search.png",
+      "vw": 1440,
+      "scrollWidth": 1440,
+      "overflowX": false,
+      "clippedCount": 0,
+      "clipped": [],
+      "overlapCount": 0,
+      "overlaps": [],
+      "cards": 8,
+      "textLen": 702
+    },
+    {
+      "viewport": "desktop-1440",
+      "state": "member-rbac-hidden",
+      "overflowX": false,
+      "clippedCount": 0,
+      "overlapCount": 0,
+      "overlaps": [],
+      "cards": 0,
+      "textLen": 0
     }
   ]
 }

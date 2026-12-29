@@ -191,11 +191,24 @@ def build_openapi_spec() -> dict[str, Any]:
             "/v1/banner/list": {"get": {"summary": "List approved banners", "responses": {"200": {"description": "OK"}}}},
             "/v1/banner/apply": {"post": {"summary": "Submit banner entry", "responses": {"200": {"description": "OK"}}}},
             "/v1/sync/config": {
-                "get": {"summary": "Get runtime-tunable sync and ranking config", "responses": {"200": {"description": "OK"}}},
-                "put": {"summary": "Hot-update runtime-tunable sync and ranking config", "responses": {"200": {"description": "OK"}}},
+                "get": {"summary": "Get runtime-tunable sync and ranking config (admin only)", "responses": {"200": {"description": "OK"}, "403": {"description": "Forbidden"}}},
+                "put": {"summary": "Hot-update runtime-tunable sync and ranking config (admin only)", "responses": {"200": {"description": "OK"}, "403": {"description": "Forbidden"}}},
             },
             "/v1/sync/trigger": {
-                "post": {"summary": "Trigger one scheduled sync cycle immediately", "responses": {"200": {"description": "OK"}}},
+                "post": {"summary": "Trigger one scheduled sync cycle immediately (admin only)", "responses": {"200": {"description": "OK"}, "403": {"description": "Forbidden"}}},
+            },
+            "/v1/admin/status": {
+                "get": {"summary": "Live sync health, failure count, alert and progress status (admin only)", "responses": {"200": {"description": "OK"}, "403": {"description": "Forbidden"}}},
+            },
+            "/v1/admin/alert/test": {
+                "post": {"summary": "Send a test alert webhook notification (admin only)", "responses": {"200": {"description": "OK"}, "403": {"description": "Forbidden"}}},
+            },
+            "/v1/admin/banners": {
+                "get": {"summary": "List all banners including pending submissions (admin only)", "responses": {"200": {"description": "OK"}, "403": {"description": "Forbidden"}}},
+            },
+            "/v1/admin/banners/{banner_id}": {
+                "patch": {"summary": "Approve/reject banner submission (admin only)", "responses": {"200": {"description": "OK"}, "403": {"description": "Forbidden"}}},
+                "delete": {"summary": "Delete banner entry (admin only)", "responses": {"200": {"description": "OK"}, "403": {"description": "Forbidden"}}},
             },
             "/v1/archive/summary": {"get": {"summary": "Archive table counts summary", "responses": {"200": {"description": "OK"}}}},
             "/v1/cards": {"get": {"summary": "List indexed card metadata", "responses": {"200": {"description": "OK"}}}},

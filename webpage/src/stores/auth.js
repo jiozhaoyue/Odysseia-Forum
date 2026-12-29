@@ -9,6 +9,7 @@ export const useAuthStore = defineStore('auth', () => {
   const verified = ref(false)
 
   const isLoggedIn = computed(() => verified.value || !!token.value)
+  const isAdmin = computed(() => Array.isArray(user.value?.roles) && user.value.roles.includes('admin'))
   const avatarUrl = computed(() => {
     if (!user.value) return ''
     if (user.value.avatar_url) return user.value.avatar_url
@@ -64,7 +65,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   return {
-    user, token, verified, isLoggedIn, avatarUrl,
+    user, token, verified, isLoggedIn, isAdmin, avatarUrl,
     handleAuthHash, applyToken, verifyAuth, login, logout, setupUnauthorizedHandler,
   }
 })

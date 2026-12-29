@@ -7,6 +7,7 @@
 | 文件 | 内容 |
 |---|---|
 | `architecture-and-sync.md` | 项目方向、三端存储边界（本地全量 / Git 纯文本 / Drive 全量 + 云端轻索引）、全参数动态可调同步与定点全量抓取契约 |
+| `../../docs/operations-and-rbac.md` | 多租户鉴权、RBAC 管理员权限矩阵、三层参数配置、实时检测与 Webhook/心跳报警手册 |
 | `../../docs/rfcs/headless-indexer-architecture.md` | 无头索引器与适配器边界设计 |
 | `../../contracts/schema.logical.json` | 逻辑表结构契约 |
 | `../../contracts/api.openapi.json` | HTTP API OpenAPI 契约 |

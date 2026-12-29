@@ -9,6 +9,7 @@ import json
 import os
 import time
 
+from ody_adapters.auth.roles import resolve_admin_roles
 from ody_core.models import Principal
 
 
@@ -84,8 +85,13 @@ class LocalAuthProvider:
             return None
         if int(payload.get("exp") or 0) <= int(time.time()):
             return None
+        sub = str(payload.get("sub") or "owner")
+        roles = resolve_admin_roles(subject=sub)
+        if not roles and sub == "owner" and os.environ.get("ODY_LOCAL_OWNER_IS_ADMIN", "true").lower() == "true":
+            roles = ["admin"]
         return Principal(
-            subject=str(payload.get("sub") or "owner"),
+            subject=sub,
             provider=self.name,
             display_name=str(payload.get("name") or "Owner"),
+            roles=roles,
         )

@@ -3,6 +3,7 @@
  * Zero hardcoded guild/channel IDs, full Retry-After 429 backoff, round-robin rotation.
  */
 
+import { classifySyncOutcome, pingHeartbeat, sendAlertWebhook } from "./alerts.js";
 import { DEFAULT_EXEMPTION_MARKERS, asStrList, safeJsonParse, tokenizeQuery } from "./helpers.js";
 
 export const DEFAULT_SYNC_SETTINGS = {
@@ -21,6 +22,10 @@ export const DEFAULT_SYNC_SETTINGS = {
   available_tags_limit: 100,
   refresh_cooldown_s: 180,
   refresh_batch_limit: 20,
+  alert_enabled: true,
+  alert_cooldown_minutes: 60,
+  stale_alert_hours: 14,
+  alert_on_429: false,
   default_exemption_markers: DEFAULT_EXEMPTION_MARKERS,
   channel_mappings: {},
 };
@@ -68,6 +73,10 @@ function normalizeSettings(raw, env = {}) {
     available_tags_limit: Math.round(clampNum(src.available_tags_limit ?? env.AVAILABLE_TAGS_LIMIT, DEFAULT_SYNC_SETTINGS.available_tags_limit, 10, 500)),
     refresh_cooldown_s: Math.round(clampNum(src.refresh_cooldown_s ?? env.MEDIA_REFRESH_COOLDOWN_S, DEFAULT_SYNC_SETTINGS.refresh_cooldown_s, 10, 3600)),
     refresh_batch_limit: Math.round(clampNum(src.refresh_batch_limit ?? env.MEDIA_REFRESH_BATCH_LIMIT, DEFAULT_SYNC_SETTINGS.refresh_batch_limit, 1, 50)),
+    alert_enabled: src.alert_enabled !== undefined ? Boolean(src.alert_enabled) : DEFAULT_SYNC_SETTINGS.alert_enabled,
+    alert_cooldown_minutes: Math.round(clampNum(src.alert_cooldown_minutes ?? env.ALERT_COOLDOWN_MINUTES, DEFAULT_SYNC_SETTINGS.alert_cooldown_minutes, 1, 1440)),
+    stale_alert_hours: Math.round(clampNum(src.stale_alert_hours ?? env.STALE_ALERT_HOURS, DEFAULT_SYNC_SETTINGS.stale_alert_hours, 1, 168)),
+    alert_on_429: src.alert_on_429 !== undefined ? Boolean(src.alert_on_429) : DEFAULT_SYNC_SETTINGS.alert_on_429,
     default_exemption_markers: markers.length ? markers : [...DEFAULT_EXEMPTION_MARKERS],
     channel_mappings: channelMappings && typeof channelMappings === "object" && !Array.isArray(channelMappings) ? channelMappings : {},
   };
@@ -111,6 +120,8 @@ export function normalizeSyncConfigRow(row, env = {}) {
     last_result: safeJsonParse(row?.last_result_json, {}),
     settings,
     token_configured: Boolean(String(env.DISCORD_TOKEN || env.DISCORD_BOT_TOKEN || "").trim()),
+    alert_webhook_configured: Boolean(String(env.ALERT_WEBHOOK_URL || "").trim()),
+    heartbeat_configured: Boolean(String(env.HEARTBEAT_URL || "").trim()),
   };
 }
 
@@ -795,6 +806,7 @@ export async function runScheduledIndexSync(env, { force = false, fetchImpl = fe
     ? Math.max(jitterMin * 60 * 1000, cappedRetryMs)
     : jitterMin * 60 * 1000;
   const nextMs = nowMs + delayMs;
+  const prevAlertState = cfg.last_result?.alert_state || {};
   const result = {
     skipped: false,
     active_synced: activeSynced,
@@ -806,6 +818,30 @@ export async function runScheduledIndexSync(env, { force = false, fetchImpl = fe
     next_run_in_minutes: Math.round(delayMs / 60000),
     next_run_after_iso: new Date(nextMs).toISOString(),
   };
+
+  const alertEval = classifySyncOutcome(result, cfg.settings, prevAlertState, nowMs);
+  result.alert_state = alertEval.nextState;
+  if (alertEval.shouldAlert && env.ALERT_WEBHOOK_URL) {
+    result.alert_dispatch = await sendAlertWebhook(
+      env,
+      {
+        severity: alertEval.severity,
+        title: alertEval.title,
+        message: alertEval.message,
+        meta: {
+          active_synced: activeSynced,
+          archived_synced: archivedSynced,
+          channels_checked: checkedChannels,
+          errors_count: errors.length,
+          consecutive_failures: alertEval.nextState.consecutive_failures,
+        },
+      },
+      { fetchImpl },
+    );
+  }
+  if (env.HEARTBEAT_URL) {
+    result.heartbeat = await pingHeartbeat(env, { ok: !alertEval.isFailing, fetchImpl });
+  }
 
   await env.DB.prepare(
     "UPDATE sync_config SET next_run_after_ms = ?, last_run_at = ?, last_result_json = ?, updated_at = ? WHERE id = 1",

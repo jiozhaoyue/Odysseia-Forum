@@ -11,6 +11,7 @@ import threading
 import time
 from collections.abc import Callable
 
+from ody_adapters.auth.roles import resolve_admin_roles
 from ody_core.models import Principal
 
 RoleChecker = Callable[[str], bool]
@@ -83,8 +84,10 @@ class DiscordOAuthCachedAuthProvider:
         uid = str(payload.get("id") or payload.get("sub") or "")
         if not uid or not self._has_role_cached(uid):
             return None
+        raw_roles = payload.get("roles") if isinstance(payload.get("roles"), list) else []
         return Principal(
             subject=uid,
             provider=self.name,
             display_name=str(payload.get("username") or uid),
+            roles=resolve_admin_roles(subject=uid, discord_roles=[str(r) for r in raw_roles]),
         )

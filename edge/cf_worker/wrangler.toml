@@ -16,7 +16,11 @@ run_worker_first = true
 AUTH_MODE = "cf_access" # cf_access | api_token | discord_oauth_cached
 CF_ACCESS_TEAM_DOMAIN = "withered-fog-ac29.cloudflareaccess.com"
 CF_ACCESS_AUD = "5532eb3a11588fa39b6ed3d369f274edd1fc284893df366e342b5157b0afc4b3"
-ALLOWED_EMAILS = "jiozhaoyue@proton.me"
+ALLOWED_EMAILS = "jiozhaoyue@proton.me" # Comma-separated emails for cf_access (expand for multi-user)
+ADMIN_EMAILS = "jiozhaoyue@proton.me" # Comma-separated admin emails granting roles=["admin"] in cf_access
+ADMIN_USER_IDS = "" # Comma-separated admin user/subject IDs (discord_oauth_cached / cf_access)
+ADMIN_ROLE_IDS = "" # Comma-separated Discord role IDs granting roles=["admin"] in discord_oauth_cached
+API_TOKEN_IS_ADMIN = "false" # Set "true" only if API_TOKEN itself represents an admin operator
 FRONTEND_ORIGIN = ""
 DISCORD_ROLE_CACHE_TTL_S = "21600"
 DISCORD_FORUM_CHANNEL_IDS = "" # Comma-separated forum channel IDs for low-frequency index refresh

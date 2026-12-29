@@ -53,6 +53,7 @@ export async function checkAuth() {
       name: principal.display_name || principal.subject,
       global_name: principal.display_name || principal.subject,
       provider: principal.provider,
+      roles: Array.isArray(principal.roles) ? principal.roles : [],
     },
   }
 }
@@ -82,6 +83,27 @@ export async function saveSyncConfig(payload) {
 
 export async function triggerSync(force = true) {
   return fetchAPI(`/sync/trigger?force=${force ? '1' : '0'}`, 'POST', {})
+}
+
+export async function getAdminStatus() {
+  return fetchAPI('/admin/status', 'GET')
+}
+
+export async function testAlertWebhook() {
+  return fetchAPI('/admin/alert/test', 'POST', {})
+}
+
+export async function getAdminBanners(status = '') {
+  const q = status ? `?status=${encodeURIComponent(status)}` : ''
+  return fetchAPI(`/admin/banners${q}`, 'GET')
+}
+
+export async function moderateBanner(bannerId, status) {
+  return fetchAPI(`/admin/banners/${encodeURIComponent(String(bannerId))}`, 'PATCH', { status })
+}
+
+export async function deleteAdminBanner(bannerId) {
+  return fetchAPI(`/admin/banners/${encodeURIComponent(String(bannerId))}`, 'DELETE')
 }
 
 export async function getArchiveSummary() {

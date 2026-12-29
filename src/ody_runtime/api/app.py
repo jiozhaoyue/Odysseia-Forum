@@ -115,6 +115,10 @@ def create_app(settings: AppSettings) -> Any:
                 "available_tags_limit": settings.ranking.available_tags_limit,
                 "refresh_cooldown_s": settings.media.refresh_cooldown_s,
                 "refresh_batch_limit": settings.media.refresh_batch_limit,
+                "alert_enabled": settings.sync.alert_enabled,
+                "alert_cooldown_minutes": settings.sync.alert_cooldown_minutes,
+                "stale_alert_hours": settings.sync.stale_alert_hours,
+                "alert_on_429": settings.sync.alert_on_429,
                 "default_exemption_markers": list(settings.ui.default_exemption_markers),
                 "channel_mappings": {
                     k: [r.model_dump() for r in v] for k, v in settings.channel_mappings.items()
@@ -138,6 +142,9 @@ def create_app(settings: AppSettings) -> Any:
             allow_headers=["*"],
         )
 
+    def _is_admin(principal: Any) -> bool:
+        return "admin" in (getattr(principal, "roles", None) or [])
+
     def require_principal(request: Request) -> Any:
         principal = request.app.state.auth.authenticate(dict(request.headers), dict(request.cookies))
         if principal is None:
@@ -145,6 +152,13 @@ def create_app(settings: AppSettings) -> Any:
         return principal
 
     auth_dep = Depends(require_principal)
+
+    def require_admin(principal: Any = auth_dep) -> Any:
+        if not _is_admin(principal):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privilege required")
+        return principal
+
+    admin_dep = Depends(require_admin)
 
     @app.get("/v1/health")
     async def health(request: Request) -> dict[str, Any]:
@@ -155,9 +169,18 @@ def create_app(settings: AppSettings) -> Any:
         return principal.model_dump()
 
     @app.get("/v1/meta/config")
-    async def meta_config(_principal: Any = auth_dep) -> dict[str, Any]:
+    async def meta_config(principal: Any = auth_dep) -> dict[str, Any]:
         cfg = _current_sync_config()
         s = cfg.get("settings") or {}
+        features: dict[str, Any] = {
+            "r2_enabled": settings.media.adapter == "cloudflare_r2",
+            "archive_enabled": app.state.archive is not None,
+        }
+        if _is_admin(principal):
+            features["sync_enabled"] = bool(cfg.get("enabled", True))
+            features["sync_token_configured"] = bool(cfg.get("token_configured", False))
+            features["alert_webhook_configured"] = bool(os.environ.get("ODY_ALERT_WEBHOOK_URL", "").strip())
+            features["heartbeat_configured"] = bool(os.environ.get("ODY_HEARTBEAT_URL", "").strip())
         return {
             "site_title": s.get("site_title", settings.ui.site_title),
             "auth_mode": settings.auth.adapter,
@@ -171,12 +194,7 @@ def create_app(settings: AppSettings) -> Any:
                 "ucb_pool_size": s.get("ucb_pool_size", settings.ranking.ucb_pool_size),
             },
             "channel_mappings": s.get("channel_mappings", {}),
-            "features": {
-                "r2_enabled": settings.media.adapter == "cloudflare_r2",
-                "sync_enabled": bool(cfg.get("enabled", True)),
-                "sync_token_configured": bool(cfg.get("token_configured", False)),
-                "archive_enabled": app.state.archive is not None,
-            },
+            "features": features,
         }
 
     @app.get("/v1/meta/channels")
@@ -198,14 +216,17 @@ def create_app(settings: AppSettings) -> Any:
         return {"tags": request.app.state.storage.list_tags(channel_id=channel_id, limit=limit)}
 
     @app.get("/v1/sync/config")
-    async def sync_config_get(_principal: Any = auth_dep) -> dict[str, Any]:
-        return _current_sync_config()
+    async def sync_config_get(_principal: Any = admin_dep) -> dict[str, Any]:
+        cfg = _current_sync_config()
+        cfg["alert_webhook_configured"] = bool(os.environ.get("ODY_ALERT_WEBHOOK_URL", "").strip())
+        cfg["heartbeat_configured"] = bool(os.environ.get("ODY_HEARTBEAT_URL", "").strip())
+        return cfg
 
     @app.put("/v1/sync/config")
     async def sync_config_put(
         payload: dict[str, Any],
         request: Request,
-        _principal: Any = auth_dep,
+        _principal: Any = admin_dep,
     ) -> dict[str, Any]:
         if not hasattr(request.app.state.personal, "save_sync_config"):
             raise HTTPException(
@@ -213,9 +234,91 @@ def create_app(settings: AppSettings) -> Any:
                 detail="Runtime sync_config persistence is not supported on this storage adapter",
             )
         tok_ok = bool(os.environ.get(settings.source.bot_token_env, "").strip())
-        return request.app.state.personal.save_sync_config(
+        saved = request.app.state.personal.save_sync_config(
             payload, defaults=_sync_defaults(), token_configured=tok_ok
         )
+        saved["alert_webhook_configured"] = bool(os.environ.get("ODY_ALERT_WEBHOOK_URL", "").strip())
+        saved["heartbeat_configured"] = bool(os.environ.get("ODY_HEARTBEAT_URL", "").strip())
+        return saved
+
+    @app.post("/v1/sync/trigger")
+    async def sync_trigger(_principal: Any = admin_dep) -> dict[str, Any]:
+        return {
+            "skipped": True,
+            "reason": "stateless_api_readonly: use `just discover && just worker --drain` or CF Worker trigger",
+        }
+
+    @app.get("/v1/admin/status")
+    async def admin_status(request: Request, _principal: Any = admin_dep) -> dict[str, Any]:
+        cfg = _current_sync_config()
+        st_health = request.app.state.storage.health()
+        pending_banners = 0
+        if hasattr(request.app.state.personal, "list_all_banners"):
+            pending_banners = len(request.app.state.personal.list_all_banners(status_filter="pending"))
+        last_res = cfg.get("last_result") if isinstance(cfg.get("last_result"), dict) else {}
+        alert_state = last_res.get("alert_state") if isinstance(last_res.get("alert_state"), dict) else {}
+        return {
+            "healthy": not bool(alert_state.get("is_failing", False)),
+            "stale": False,
+            "consecutive_failures": int(alert_state.get("consecutive_failures") or 0),
+            "last_success_at": alert_state.get("last_success_at"),
+            "last_run_at": cfg.get("last_run_at"),
+            "next_run_after_ms": int(cfg.get("next_run_after_ms") or 0),
+            "last_error_summary": str(alert_state.get("last_error_summary") or ""),
+            "token_configured": bool(cfg.get("token_configured", False)),
+            "alert_webhook_configured": bool(os.environ.get("ODY_ALERT_WEBHOOK_URL", "").strip()),
+            "heartbeat_configured": bool(os.environ.get("ODY_HEARTBEAT_URL", "").strip()),
+            "progress": None,
+            "counts": {
+                "threads": int(st_health.get("thread_count") or 0),
+                "authors": int(st_health.get("author_count") or 0),
+                "pending_banners": pending_banners,
+            },
+            "last_result": last_res,
+        }
+
+    @app.post("/v1/admin/alert/test")
+    async def admin_alert_test(_principal: Any = admin_dep) -> dict[str, Any]:
+        if not os.environ.get("ODY_ALERT_WEBHOOK_URL", "").strip():
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="ODY_ALERT_WEBHOOK_URL not configured",
+            )
+        return {"sent": False, "reason": "webhook_dispatch_managed_by_edge_worker"}
+
+    @app.get("/v1/admin/banners")
+    async def admin_banners_list(
+        request: Request,
+        status_filter: str | None = Query(default=None, alias="status"),
+        _principal: Any = admin_dep,
+    ) -> dict[str, Any]:
+        if not hasattr(request.app.state.personal, "list_all_banners"):
+            return {"items": []}
+        return {"items": request.app.state.personal.list_all_banners(status_filter=status_filter)}
+
+    @app.patch("/v1/admin/banners/{banner_id}")
+    async def admin_banner_update(
+        banner_id: str,
+        payload: dict[str, Any],
+        request: Request,
+        _principal: Any = admin_dep,
+    ) -> dict[str, Any]:
+        next_status = str(payload.get("status") or "").strip()
+        if next_status not in ("approved", "rejected", "pending"):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="invalid status")
+        updated = request.app.state.personal.update_banner_status(banner_id=banner_id, status=next_status)
+        if not updated:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+        return updated
+
+    @app.delete("/v1/admin/banners/{banner_id}")
+    async def admin_banner_delete(
+        banner_id: str,
+        request: Request,
+        _principal: Any = admin_dep,
+    ) -> dict[str, Any]:
+        request.app.state.personal.delete_banner(banner_id=banner_id)
+        return {"ok": True, "banner_id": banner_id}
 
     @app.get("/v1/archive/summary")
     async def archive_summary(request: Request, _principal: Any = auth_dep) -> dict[str, int]:
@@ -617,13 +720,14 @@ def create_app(settings: AppSettings) -> Any:
         cover = str(payload.get("cover_image_url") or "").strip()
         if not tid or not cover:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="thread_id and cover_image_url required")
+        banner_status = "approved" if _is_admin(principal) else "pending"
         return request.app.state.personal.add_banner(
             thread_id=tid,
             cover_image_url=cover,
             target_scope=str(payload.get("target_scope") or "global"),
             applicant_id=principal.subject,
             title=str(payload.get("title") or ""),
-            status="approved",
+            status=banner_status,
         )
 
     # --- Full-Site Export / Import (original v1 + crawler + v2 compatible) ---
@@ -633,7 +737,13 @@ def create_app(settings: AppSettings) -> Any:
         scope: str = Query(default="personal"),
         principal: Any = auth_dep,
     ) -> dict[str, Any]:
-        return request.app.state.personal.export_data(user_id=principal.subject, scope=scope)
+        if scope in ("all", "index", "banners") and not _is_admin(principal):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privilege required")
+        exported = request.app.state.personal.export_data(user_id=principal.subject, scope=scope)
+        if not _is_admin(principal) and isinstance(exported.get("data"), dict):
+            exported["data"].pop("sync_config", None)
+            exported["data"].pop("banners", None)
+        return exported
 
     @app.post("/v1/data/import")
     async def data_import(
@@ -643,6 +753,18 @@ def create_app(settings: AppSettings) -> Any:
         remap_owner: bool = Query(default=True),
         principal: Any = auth_dep,
     ) -> dict[str, Any]:
+        data_obj = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+        has_admin_sections = bool(
+            data_obj.get("sync_config")
+            or data_obj.get("banners")
+            or data_obj.get("banner_items")
+            or data_obj.get("banner_carousel")
+        )
+        if has_admin_sections and not _is_admin(principal):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin privilege required to import sync_config or banners",
+            )
         effective_mode = "replace" if mode == "replace" else "merge"
         counts = request.app.state.personal.import_data(
             payload, user_id=principal.subject, mode=effective_mode, remap_owner=remap_owner

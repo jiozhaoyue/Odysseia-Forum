@@ -169,6 +169,10 @@ class SyncSettings(BaseModel):
     reconcile_cooldown_hours: int = Field(default=12, ge=0, le=720)
     fetch_starter_message: bool = False
     max_429_cooldown_minutes: int = Field(default=60, ge=1, le=1440)
+    alert_enabled: bool = True
+    alert_cooldown_minutes: int = Field(default=60, ge=1, le=1440)
+    stale_alert_hours: int = Field(default=14, ge=1, le=168)
+    alert_on_429: bool = False
 
 
 class AppSettings(BaseModel):

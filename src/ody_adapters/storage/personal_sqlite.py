@@ -894,10 +894,35 @@ class SqlitePersonalStore:
         )
         return {
             "success": True,
-            "message": "已提交 Banner 申请",
+            "message": "已添加 Banner" if status == "approved" else "已提交 Banner 申请，等待管理员审核",
+            "status": status,
             "application_id": bid,
             "banner_id": bid,
         }
+
+    def list_all_banners(self, *, status_filter: str | None = None) -> list[dict[str, Any]]:
+        if status_filter:
+            rows = self._conn.execute(
+                "SELECT * FROM banner_items WHERE status = ? ORDER BY created_at DESC",
+                (str(status_filter),),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM banner_items ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at DESC"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def update_banner_status(self, *, banner_id: str, status: str) -> dict[str, Any] | None:
+        self._conn.execute(
+            "UPDATE banner_items SET status = ? WHERE banner_id = ?",
+            (str(status), str(banner_id)),
+        )
+        row = self._conn.execute("SELECT * FROM banner_items WHERE banner_id = ?", (str(banner_id),)).fetchone()
+        return dict(row) if row else None
+
+    def delete_banner(self, *, banner_id: str) -> bool:
+        cur = self._conn.execute("DELETE FROM banner_items WHERE banner_id = ?", (str(banner_id),))
+        return cur.rowcount > 0
 
     # --- Full-Site Export / Import ---
     def export_data(self, *, user_id: str, scope: str = "personal") -> dict[str, Any]:

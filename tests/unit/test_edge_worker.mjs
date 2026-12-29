@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  classifySyncOutcome,
+  formatAlertPayload,
+} from "../../edge/cf_worker/src/alerts.js";
+import {
   chunkArray,
   parseDateFilter,
   parseIntRange,
@@ -566,8 +570,9 @@ test("Worker API enforces fail-closed auth, fixes /v1/cards?q, chunks >100 expor
     ],
     threads: manyThreads,
   });
-  const env = { DB: db, AUTH_MODE: "api_token", API_TOKEN: "tok-123" };
-  const authed = { Authorization: "Bearer tok-123", "Content-Type": "application/json" };
+  const env = { DB: db, AUTH_MODE: "api_token", API_TOKEN: "member-tok", ADMIN_API_TOKEN: "admin-tok" };
+  const authed = { Authorization: "Bearer admin-tok", "Content-Type": "application/json" };
+  const memberHdr = { Authorization: "Bearer member-tok", "Content-Type": "application/json" };
 
   // Fail-closed check for cf_access without assertion
   const blocked = await worker.fetch(
@@ -575,6 +580,42 @@ test("Worker API enforces fail-closed auth, fixes /v1/cards?q, chunks >100 expor
     { DB: db, AUTH_MODE: "cf_access" },
   );
   assert.equal(blocked.status, 401);
+
+  // RBAC: non-admin member MUST get 403 on all admin/crawler/export-all endpoints
+  for (const [method, path, body] of [
+    ["GET", "/v1/sync/config", null],
+    ["PUT", "/v1/sync/config", JSON.stringify({ enabled: false })],
+    ["POST", "/v1/sync/trigger?force=1", "{}"],
+    ["GET", "/v1/admin/status", null],
+    ["POST", "/v1/admin/alert/test", "{}"],
+    ["GET", "/v1/admin/banners", null],
+    ["GET", "/v1/data/export?scope=all", null],
+    ["POST", "/v1/data/import", JSON.stringify({ data: { sync_config: { enabled: false } } })],
+  ]) {
+    const r = await worker.fetch(
+      new Request(`https://example.test${path}`, { method, headers: memberHdr, body }),
+      env,
+    );
+    assert.equal(r.status, 403, `expected 403 for member on ${method} ${path}, got ${r.status}`);
+  }
+  const memberMeta = await (
+    await worker.fetch(new Request("https://example.test/v1/meta/config", { headers: memberHdr }), env)
+  ).json();
+  assert.equal("sync_token_configured" in memberMeta.features, false);
+  assert.equal("alert_webhook_configured" in memberMeta.features, false);
+
+  // Non-admin banner apply submits as pending (never auto-approved)
+  const memberBanner = await (
+    await worker.fetch(
+      new Request("https://example.test/v1/banner/apply", {
+        method: "POST",
+        headers: memberHdr,
+        body: JSON.stringify({ thread_id: "t1", cover_image_url: "https://example.test/c.png", title: "投稿" }),
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(memberBanner.status, "pending");
 
   // /v1/cards?q=Alpha filters accurately (regression test for broken `%%`)
   const cardsRes = await worker.fetch(
@@ -585,7 +626,7 @@ test("Worker API enforces fail-closed auth, fixes /v1/cards?q, chunks >100 expor
   assert.equal(cardsJson.total, 1);
   assert.equal(cardsJson.items[0].card_name, "AlphaCard");
 
-  // PUT /v1/sync/config enforces max >= min and merges settings
+  // PUT /v1/sync/config enforces max >= min and merges settings (admin allowed)
   const putRes = await worker.fetch(
     new Request("https://example.test/v1/sync/config", {
       method: "PUT",
@@ -593,7 +634,7 @@ test("Worker API enforces fail-closed auth, fixes /v1/cards?q, chunks >100 expor
       body: JSON.stringify({
         min_interval_minutes: 300,
         max_interval_minutes: 120,
-        settings: { site_title: "自定义站", ucb_pool_size: 250 },
+        settings: { site_title: "自定义站", ucb_pool_size: 250, alert_cooldown_minutes: 30 },
       }),
     }),
     env,
@@ -603,6 +644,14 @@ test("Worker API enforces fail-closed auth, fixes /v1/cards?q, chunks >100 expor
   assert.equal(putJson.max_interval_minutes, 300);
   assert.equal(putJson.settings.site_title, "自定义站");
   assert.equal(putJson.settings.ucb_pool_size, 250);
+  assert.equal(putJson.settings.alert_cooldown_minutes, 30);
+
+  // Admin /v1/admin/status returns live operational metrics without secrets
+  const stRes = await worker.fetch(new Request("https://example.test/v1/admin/status", { headers: authed }), env);
+  assert.equal(stRes.status, 200);
+  const stJson = await stRes.json();
+  assert.equal(stJson.counts.threads, 120);
+  assert.equal(stJson.token_configured, false);
 
   // /v1/meta/config exposes updated runtime title without leaking tokens
   const metaJson = await (
@@ -610,6 +659,7 @@ test("Worker API enforces fail-closed auth, fixes /v1/cards?q, chunks >100 expor
   ).json();
   assert.equal(metaJson.site_title, "自定义站");
   assert.equal("token" in metaJson, false);
+  assert.equal("sync_token_configured" in metaJson.features, true);
 
   // /v1/data/export?scope=all chunks 120 threads under D1 100-param limit and includes non-secret sync_config
   const expJson = await (
@@ -643,11 +693,54 @@ test("Worker API enforces fail-closed auth, fixes /v1/cards?q, chunks >100 expor
     env,
   );
   assert.equal(impRes.status, 200);
-  const storedPref = db.state.prefs.get("owner:g1");
+  const storedPref = db.state.prefs.get("admin:g1");
   assert.equal(storedPref.include_authors_json, '["a1"]');
   assert.equal(storedPref.exclude_authors_json, '["a2"]');
   assert.equal(storedPref.created_after, "2026-01-01");
   assert.equal(storedPref.custom_base_sort, "reply_count");
+});
+
+test("Alert classifier handles critical 401/403, cooldown suppression, recovery, and webhook formatters", () => {
+  const now = Date.parse("2026-12-29T06:00:00Z");
+  const fail1 = classifySyncOutcome(
+    { skipped: false, errors: [{ scope: "archived", id: "c1", status: 401 }], active_synced: 0, archived_synced: 0 },
+    { alert_enabled: true, alert_cooldown_minutes: 60, stale_alert_hours: 14 },
+    {},
+    now,
+  );
+  assert.equal(fail1.shouldAlert, true);
+  assert.equal(fail1.severity, "error");
+  assert.equal(fail1.nextState.consecutive_failures, 1);
+
+  // Repeat identical 401 within cooldown -> suppressed
+  const fail2 = classifySyncOutcome(
+    { skipped: false, errors: [{ scope: "archived", id: "c1", status: 401 }] },
+    { alert_enabled: true, alert_cooldown_minutes: 60, stale_alert_hours: 14 },
+    fail1.nextState,
+    now + 10 * 60 * 1000,
+  );
+  assert.equal(fail2.shouldAlert, false);
+  assert.equal(fail2.nextState.consecutive_failures, 2);
+
+  // Recovery -> emits single ok notification
+  const rec = classifySyncOutcome(
+    { skipped: false, errors: [], active_synced: 5, archived_synced: 10 },
+    { alert_enabled: true, alert_cooldown_minutes: 60, stale_alert_hours: 14 },
+    fail2.nextState,
+    now + 20 * 60 * 1000,
+  );
+  assert.equal(rec.shouldAlert, true);
+  assert.equal(rec.severity, "ok");
+  assert.equal(rec.nextState.consecutive_failures, 0);
+
+  // Formatters
+  const dc = formatAlertPayload("https://discord.com/api/webhooks/1/tok", { title: "T", message: "M", severity: "error" });
+  assert.ok(dc.body.content.includes("T"));
+  const tg = formatAlertPayload("https://api.telegram.org/bot123:abc/sendMessage?chat_id=999", { title: "T", message: "M" });
+  assert.equal(tg.body.chat_id, "999");
+  assert.equal(tg.url.includes("chat_id="), false);
+  const fs = formatAlertPayload("https://open.feishu.cn/open-apis/bot/v2/hook/xyz", { title: "T", message: "M" });
+  assert.equal(fs.body.msg_type, "text");
 });
 
 test("Legacy sync_config schema without settings_json remains backward compatible", () => {

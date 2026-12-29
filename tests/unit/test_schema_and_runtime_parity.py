@@ -207,10 +207,38 @@ def test_fastapi_meta_sync_and_archive_parity(tmp_path: Path) -> None:
     )
     import os
 
-    os.environ["ODY_API_TOKEN"] = "test-tok"
+    os.environ["ODY_API_TOKEN"] = "member-tok"
+    os.environ["ODY_ADMIN_API_TOKEN"] = "admin-tok"
     try:
         client = TestClient(create_app(settings))
-        hdr = {"Authorization": "Bearer test-tok"}
+        hdr = {"Authorization": "Bearer admin-tok"}
+        member_hdr = {"Authorization": "Bearer member-tok"}
+
+        # RBAC: non-admin MUST receive 403 on admin endpoints and redacted /v1/meta/config
+        assert client.get("/v1/sync/config", headers=member_hdr).status_code == 403
+        assert client.put("/v1/sync/config", headers=member_hdr, json={}).status_code == 403
+        assert client.post("/v1/sync/trigger", headers=member_hdr).status_code == 403
+        assert client.get("/v1/admin/status", headers=member_hdr).status_code == 403
+        assert client.get("/v1/admin/banners", headers=member_hdr).status_code == 403
+        assert client.get("/v1/data/export?scope=all", headers=member_hdr).status_code == 403
+        assert client.post("/v1/data/import", headers=member_hdr, json={"data": {"sync_config": {"enabled": False}}}).status_code == 403
+        m_meta = client.get("/v1/meta/config", headers=member_hdr).json()
+        assert "sync_token_configured" not in m_meta["features"]
+        bn_member = client.post(
+            "/v1/banner/apply",
+            headers=member_hdr,
+            json={"thread_id": "t1", "cover_image_url": "https://example.test/b.png", "title": "投稿"},
+        ).json()
+        assert bn_member["status"] == "pending"
+
+        # Admin can moderate banner pending -> approved
+        bn_mod = client.patch(
+            f"/v1/admin/banners/{bn_member['banner_id']}",
+            headers=hdr,
+            json={"status": "approved"},
+        )
+        assert bn_mod.status_code == 200
+        assert bn_mod.json()["status"] == "approved"
 
         put_res = client.put(
             "/v1/sync/config",
@@ -225,6 +253,7 @@ def test_fastapi_meta_sync_and_archive_parity(tmp_path: Path) -> None:
         meta = client.get("/v1/meta/config", headers=hdr).json()
         assert meta["site_title"] == "本地索引"
         assert meta["features"]["archive_enabled"] is True
+        assert "sync_token_configured" in meta["features"]
 
         summary = client.get("/v1/archive/summary", headers=hdr).json()
         assert summary["cards"] == 1
@@ -243,3 +272,4 @@ def test_fastapi_meta_sync_and_archive_parity(tmp_path: Path) -> None:
         assert "token_configured" not in exp["data"]["sync_config"]
     finally:
         os.environ.pop("ODY_API_TOKEN", None)
+        os.environ.pop("ODY_ADMIN_API_TOKEN", None)
