@@ -1,0 +1,146 @@
+name: Cloud Clean & Sync to Google Drive
+
+on:
+  schedule:
+    - cron: "15 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  clean-and-archive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install rclone
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone
+
+      - name: Configure Google Drive rclone remote
+        env:
+          RCLONE_CONF_B64: ${{ secrets.RCLONE_CONF_B64 }}
+        run: |
+          mkdir -p ~/.config/rclone
+          echo "$RCLONE_CONF_B64" | base64 -d > ~/.config/rclone/rclone.conf
+          chmod 600 ~/.config/rclone/rclone.conf
+
+      - name: Pull incremental threads from Cloudflare Worker & clean/sanitize by Snowflake ID
+        env:
+          SYNC_SERVICE_TOKEN: ${{ secrets.SYNC_SERVICE_TOKEN }}
+          WORKER_BASE: "https://odysseia-indexer.jiozhaoyue.workers.dev"
+        run: |
+          python3 - << 'EOF'
+          import datetime as dt, hashlib, json, os, pathlib, re, urllib.request
+
+          TECH_CHANNELS = {
+              "1240569535472472126", "1134822069222264874", "1134717476505137215",
+              "1233691226507575367", "1234521076919308348", "1288293075101290536",
+              "1376208053212545107", "1326186360372989992", "1371688198954156122",
+              "1363496372401082478", "1292873739519791196", "1541021734730334228",
+              "1301515582075830352",
+          }
+          EXCLUDE_KW = (
+              "水贴", "求助提问", "闲聊", "公告", "招人", "版规",
+              "bdsm", "色色", "性爱", "体位", "姿势", "重口", "大车",
+              "逆体型", "nsfw", "r18", "涩涩", "调教", "母猪", "淫语", "涩图", "福利", "生理追踪", "生理追蹤"
+          )
+          SECRET_RE = re.compile(r"(?i)(token|password|secret|authorization|提取码)\s*[:=：]\s*\S+")
+
+          base = os.environ["WORKER_BASE"]
+          tok = os.environ["SYNC_SERVICE_TOKEN"]
+          out_root = pathlib.Path("/tmp/odysseia-clean")
+          (out_root / "threads").mkdir(parents=True, exist_ok=True)
+          (out_root / "index").mkdir(parents=True, exist_ok=True)
+
+          since = ""
+          seen = {}
+          for page in range(30):
+              body = json.dumps({"since_updated_at": since, "limit": 500, "include_tasks": False}).encode("utf-8")
+              req = urllib.request.Request(
+                  f"{base}/v1/sync/mirror/pull",
+                  data=body,
+                  headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+                  method="POST",
+              )
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  data = json.loads(resp.read().decode("utf-8"))
+              batch = data.get("threads") or []
+              if not batch:
+                  break
+              last_u = since
+              new_in_page = 0
+              for t in batch:
+                  tid = str(t.get("thread_id") or "")
+                  if tid and tid not in seen:
+                      seen[tid] = t
+                      new_in_page += 1
+                  u = str(t.get("updated_at") or "")
+                  if u > last_u:
+                      last_u = u
+              if len(batch) < 500 or new_in_page == 0 or last_u == since:
+                  break
+              since = last_u
+
+          now_iso = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+          manifest = []
+          excluded = 0
+          for tid, t in sorted(seen.items()):
+              if t.get("is_deleted"):
+                  continue
+              cid = str(t.get("channel_id") or "")
+              if cid not in TECH_CHANNELS:
+                  continue
+              title = SECRET_RE.sub(r"\1=[REDACTED]", str(t.get("title") or "")).strip()
+              excerpt = SECRET_RE.sub(r"\1=[REDACTED]", str(t.get("first_message_excerpt") or "")).strip()
+              hay = f"{title} {excerpt}".lower()
+              if any(ek in hay for ek in EXCLUDE_KW):
+                  excluded += 1
+                  continue
+              meta = {
+                  "schema_version": "1.0.0",
+                  "thread_id": tid,
+                  "channel_id": cid,
+                  "guild_id": str(t.get("guild_id") or ""),
+                  "title": title,
+                  "excerpt": excerpt[:400],
+                  "created_at": t.get("created_at"),
+                  "last_active_at": t.get("last_active_at"),
+                  "updated_at": t.get("updated_at"),
+                  "reaction_count": int(t.get("reaction_count") or 0),
+                  "reply_count": int(t.get("reply_count") or 0),
+                  "cleaned_at": now_iso,
+              }
+              tdir = out_root / "threads" / cid / tid
+              tdir.mkdir(parents=True, exist_ok=True)
+              payload = json.dumps(meta, ensure_ascii=False, indent=2) + "\n"
+              (tdir / "meta.json").write_text(payload, encoding="utf-8")
+              manifest.append({
+                  "channel_id": cid,
+                  "thread_id": tid,
+                  "sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16],
+                  "updated_at": t.get("updated_at"),
+                  "cleaned_at": now_iso,
+              })
+
+          manifest_text = "\n".join(json.dumps(m, ensure_ascii=False) for m in manifest) + "\n"
+          (out_root / "index" / "manifest.jsonl").write_text(manifest_text, encoding="utf-8")
+          summary = {
+              "run_at": now_iso,
+              "pulled_total": len(seen),
+              "tech_cleaned": len(manifest),
+              "excluded": excluded,
+              "manifest_sha256_16": hashlib.sha256(manifest_text.encode("utf-8")).hexdigest()[:16],
+          }
+          (out_root / "index" / "latest-run.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(summary, ensure_ascii=False))
+          EOF
+
+      - name: Direct upload to Google Drive (non-destructive, zero local PC)
+        run: |
+          rclone copy /tmp/odysseia-clean/threads gd:community/discord/odysseia/threads             --transfers 16 --checkers 32 --drive-skip-gdocs --fast-list
+          rclone copy /tmp/odysseia-clean/index gd:community/discord/odysseia/index             --drive-skip-gdocs
+          rclone lsl gd:community/discord/odysseia/index/latest-run.json
