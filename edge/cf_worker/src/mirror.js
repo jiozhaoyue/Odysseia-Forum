@@ -258,7 +258,7 @@ export async function ensureRecordType(db, rawCode, meta = {}) {
     String(meta.label_en || code.toLowerCase().replace(/_/g, " ")),
     validSev,
     meta.retryable ? 1 : 0,
-    String(meta.description || `Auto-registered record type for `),
+    String(meta.description || `Auto-registered record type for ${code}`),
     JSON.stringify(meta.schema_hint || {}),
     ts,
   ).run().catch(() => {});
@@ -276,7 +276,7 @@ export async function ensureRecordType(db, rawCode, meta = {}) {
       String(meta.worker_id || "cf-worker"),
       code,
       JSON.stringify({ category: validCat, severity: validSev }),
-      `Auto-registered record type `,
+      `Auto-registered record type ${code}`,
     ).run().catch(() => {});
   }
   return { code, added: true };
@@ -438,7 +438,7 @@ export async function enqueueTargetedTask(db, { threadId, channelId, guildId, la
   const tid = String(threadId || "").trim();
   if (!tid) return false;
   const ts = nowStr || nowIso();
-  const dedupeKey = `targeted_op_pin:`;
+  const dedupeKey = `targeted_op_pin:${tid}`;
   const taskId = `task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const res = await db.prepare(
     `INSERT OR IGNORE INTO crawl_tasks (
@@ -503,6 +503,7 @@ export async function handleMirrorCoverageCheck(env, body = {}) {
 export async function handleMirrorPull(env, body = {}) {
   await ensureMirrorSchema(env.DB);
   const since = String(body?.since_updated_at || "").trim();
+  const sinceTid = String(body?.since_thread_id || "").trim();
   const limit = Math.max(1, Math.min(500, Number(body?.limit || 200)));
   const includeTasks = body?.include_tasks !== false;
 
@@ -511,8 +512,10 @@ export async function handleMirrorPull(env, body = {}) {
     env.DB.prepare("SELECT * FROM channels ORDER BY guild_id ASC, position ASC, name ASC").all().catch(() => ({ results: [] })),
     env.DB.prepare("SELECT * FROM record_types ORDER BY code ASC").all().catch(() => ({ results: [] })),
     since
-      ? env.DB.prepare("SELECT * FROM threads WHERE updated_at > ? ORDER BY updated_at ASC LIMIT ?").bind(since, limit).all().catch(() => ({ results: [] }))
-      : env.DB.prepare("SELECT * FROM threads ORDER BY updated_at ASC LIMIT ?").bind(limit).all().catch(() => ({ results: [] })),
+      ? (sinceTid
+          ? env.DB.prepare("SELECT * FROM threads WHERE (updated_at > ? OR (updated_at = ? AND thread_id > ?)) ORDER BY updated_at ASC, thread_id ASC LIMIT ?").bind(since, since, sinceTid, limit).all().catch(() => ({ results: [] }))
+          : env.DB.prepare("SELECT * FROM threads WHERE updated_at > ? ORDER BY updated_at ASC, thread_id ASC LIMIT ?").bind(since, limit).all().catch(() => ({ results: [] })))
+      : env.DB.prepare("SELECT * FROM threads ORDER BY updated_at ASC, thread_id ASC LIMIT ?").bind(limit).all().catch(() => ({ results: [] })),
     since
       ? env.DB.prepare("SELECT * FROM thread_crawl_index WHERE updated_at > ? ORDER BY updated_at ASC LIMIT ?").bind(since, limit).all().catch(() => ({ results: [] }))
       : env.DB.prepare("SELECT * FROM thread_crawl_index ORDER BY updated_at ASC LIMIT ?").bind(limit).all().catch(() => ({ results: [] })),
@@ -527,15 +530,15 @@ export async function handleMirrorPull(env, body = {}) {
   for (let i = 0; i < aids.length; i += 80) {
     const chunk = aids.slice(i, i + 80);
     const ph = chunk.map(() => "?").join(",");
-    const r = await env.DB.prepare(`SELECT * FROM authors WHERE author_id IN ()`).bind(...chunk).all().catch(() => ({ results: [] }));
+    const r = await env.DB.prepare(`SELECT * FROM authors WHERE author_id IN (${ph})`).bind(...chunk).all().catch(() => ({ results: [] }));
     authors.push(...(r.results || []));
   }
   for (let i = 0; i < tids.length; i += 80) {
     const chunk = tids.slice(i, i + 80);
     const ph = chunk.map(() => "?").join(",");
     const [tr, pr] = await Promise.all([
-      env.DB.prepare(`SELECT * FROM thread_tags WHERE thread_id IN ()`).bind(...chunk).all().catch(() => ({ results: [] })),
-      env.DB.prepare(`SELECT * FROM thread_pins WHERE thread_id IN ()`).bind(...chunk).all().catch(() => ({ results: [] })),
+      env.DB.prepare(`SELECT * FROM thread_tags WHERE thread_id IN (${ph})`).bind(...chunk).all().catch(() => ({ results: [] })),
+      env.DB.prepare(`SELECT * FROM thread_pins WHERE thread_id IN (${ph})`).bind(...chunk).all().catch(() => ({ results: [] })),
     ]);
     threadTags.push(...(tr.results || []));
     threadPins.push(...(pr.results || []));

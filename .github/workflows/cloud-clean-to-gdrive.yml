@@ -57,9 +57,13 @@ jobs:
           (out_root / "index").mkdir(parents=True, exist_ok=True)
 
           since = ""
+          since_tid = ""
           seen = {}
-          for _ in range(30):
-              body = json.dumps({"since_updated_at": since, "limit": 500, "include_tasks": False}).encode("utf-8")
+          for _ in range(50):
+              payload = {"since_updated_at": since, "limit": 500, "include_tasks": False}
+              if since_tid:
+                  payload["since_thread_id"] = since_tid
+              body = json.dumps(payload).encode("utf-8")
               req = urllib.request.Request(
                   f"{base}/v1/sync/mirror/pull",
                   data=body,
@@ -75,7 +79,7 @@ jobs:
               batch = data.get("threads") or []
               if not batch:
                   break
-              last_u = since
+              last_u, last_tid = since, since_tid
               new_in_page = 0
               for t in batch:
                   tid = str(t.get("thread_id") or "")
@@ -83,27 +87,31 @@ jobs:
                       seen[tid] = t
                       new_in_page += 1
                   u = str(t.get("updated_at") or "")
-                  if u > last_u:
-                      last_u = u
-              if len(batch) < 500 or new_in_page == 0 or last_u == since:
+                  if u > last_u or (u == last_u and tid > last_tid):
+                      last_u, last_tid = u, tid
+              if len(batch) < 500 or new_in_page == 0 or (last_u == since and last_tid == since_tid):
                   break
-              since = last_u
+              since, since_tid = last_u, last_tid
 
           now_iso = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
           by_channel = collections.defaultdict(list)
           manifest = []
+          exclusions = []
           excluded = 0
           for tid, t in sorted(seen.items()):
-              if t.get("is_deleted"):
-                  continue
               cid = str(t.get("channel_id") or "")
+              if t.get("is_deleted"):
+                  exclusions.append({"channel_id": cid, "thread_id": tid, "decision": "EXCLUDE_DELETED", "reason_code": "EXCL_DELETED", "recorded_at": now_iso, "reversible": False})
+                  continue
               if cid not in TECH_CHANNELS:
+                  exclusions.append({"channel_id": cid, "thread_id": tid, "decision": "EXCLUDE_CHANNEL", "reason_code": "EXCL_CHANNEL_NON_TECH", "recorded_at": now_iso, "reversible": True})
                   continue
               title = SECRET_RE.sub(r"\1=[REDACTED]", str(t.get("title") or "")).strip()
               excerpt = SECRET_RE.sub(r"\1=[REDACTED]", str(t.get("first_message_excerpt") or "")).strip()
               hay = f"{title} {excerpt}".lower()
               if any(ek in hay for ek in EXCLUDE_KW):
                   excluded += 1
+                  exclusions.append({"channel_id": cid, "thread_id": tid, "decision": "EXCLUDE_POST_NOISE", "reason_code": "EXCL_POST_KEYWORD", "recorded_at": now_iso, "reversible": True})
                   continue
               meta = {
                   "schema_version": "1.0.0",
@@ -134,13 +142,17 @@ jobs:
 
           manifest_text = "\n".join(json.dumps(m, ensure_ascii=False) for m in manifest) + "\n"
           (out_root / "index" / "manifest.jsonl").write_text(manifest_text, encoding="utf-8")
+          excl_text = "\n".join(json.dumps(e, ensure_ascii=False) for e in exclusions) + "\n"
+          (out_root / "index" / "exclusion-manifest.jsonl").write_text(excl_text, encoding="utf-8")
           summary = {
               "run_at": now_iso,
               "pulled_total": len(seen),
               "tech_channels_active": len(by_channel),
               "tech_cleaned": len(manifest),
-              "excluded": excluded,
+              "excluded_kw": excluded,
+              "excluded_total_logged": len(exclusions),
               "manifest_sha256_16": hashlib.sha256(manifest_text.encode("utf-8")).hexdigest()[:16],
+              "exclusion_sha256_16": hashlib.sha256(excl_text.encode("utf-8")).hexdigest()[:16],
           }
           (out_root / "index" / "latest-run.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
           print(json.dumps(summary, ensure_ascii=False))

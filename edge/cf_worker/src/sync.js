@@ -80,6 +80,7 @@ function normalizeSettings(raw, env = {}) {
     alert_on_429: src.alert_on_429 !== undefined ? Boolean(src.alert_on_429) : DEFAULT_SYNC_SETTINGS.alert_on_429,
     default_exemption_markers: markers.length ? markers : [...DEFAULT_EXEMPTION_MARKERS],
     channel_mappings: channelMappings && typeof channelMappings === "object" && !Array.isArray(channelMappings) ? channelMappings : {},
+    channel_policies: src.channel_policies && typeof src.channel_policies === "object" && !Array.isArray(src.channel_policies) ? src.channel_policies : {},
   };
 }
 
@@ -253,21 +254,34 @@ export async function saveSyncConfig(env, body) {
  * 1) Never-discovered channels first, then oldest last_discovered_at first.
  * 2) When not forced, skip channels fully reconciled within reconcileCooldownHours.
  */
-export function selectRotatingChannels(channelIds, dbChannels, count, nowMs = Date.now(), reconcileCooldownHours = 12, force = false) {
+export function selectRotatingChannels(channelIds, dbChannels, count, nowMs = Date.now(), reconcileCooldownHours = 12, force = false, channelPolicies = {}) {
   const byId = new Map((dbChannels || []).map((r) => [String(r.channel_id), r]));
-  const cooldownMs = Math.max(0, Number(reconcileCooldownHours || 0)) * 3600 * 1000;
+  const policies = channelPolicies && typeof channelPolicies === "object" ? channelPolicies : {};
   const uniqueIds = [...new Set((channelIds || []).map(String).filter(Boolean))];
 
+  const getPolicy = (cid) => (policies[cid] && typeof policies[cid] === "object" ? policies[cid] : {});
+
   const eligible = uniqueIds.filter((cid) => {
-    if (force || cooldownMs <= 0) return true;
+    if (force) return true;
+    const pol = getPolicy(cid);
+    const chCooldownH = pol.cooldown_hours !== undefined ? Number(pol.cooldown_hours) : Number(reconcileCooldownHours || 0);
+    const chCooldownMs = Math.max(0, Number.isFinite(chCooldownH) ? chCooldownH : 0) * 3600 * 1000;
     const meta = byId.get(cid);
-    if (!meta || meta.archive_before_ts || !meta.last_reconciled_at) return true;
+    if (!meta) return true;
+    if (pol.cooldown_hours !== undefined && meta.last_discovered_at && chCooldownMs > 0) {
+      const discMs = Date.parse(meta.last_discovered_at);
+      if (Number.isFinite(discMs) && nowMs - discMs < chCooldownMs) return false;
+    }
+    if (chCooldownMs <= 0 || meta.archive_before_ts || !meta.last_reconciled_at) return true;
     const recMs = Date.parse(meta.last_reconciled_at);
-    return !Number.isFinite(recMs) || nowMs - recMs >= cooldownMs;
+    return !Number.isFinite(recMs) || nowMs - recMs >= chCooldownMs;
   });
 
   const pool = eligible.length ? eligible : uniqueIds;
   pool.sort((a, b) => {
+    const pa = Number.isFinite(Number(getPolicy(a).priority)) ? Number(getPolicy(a).priority) : 1;
+    const pb = Number.isFinite(Number(getPolicy(b).priority)) ? Number(getPolicy(b).priority) : 1;
+    if (pa !== pb) return pa - pb;
     const da = byId.get(a)?.last_discovered_at || "";
     const db = byId.get(b)?.last_discovered_at || "";
     if (da !== db) return da < db ? -1 : 1;
@@ -603,6 +617,7 @@ export async function runScheduledIndexSync(env, { force = false, syncGuildTree 
         nowMs,
         cfg.settings.reconcile_cooldown_hours,
         force,
+        cfg.settings.channel_policies,
       )
     : [];
 
@@ -720,7 +735,7 @@ export async function runScheduledIndexSync(env, { force = false, syncGuildTree 
         try {
           const searchResp = await fetchWithTimeout(
             fetchImpl,
-            `${apiBase}/channels/${encodeURIComponent(cid)}/threads/search?archived=false&sort_by=last_message_time&sort_order=desc&limit=${cfg.threads_per_channel}`,
+            `${apiBase}/channels/${encodeURIComponent(cid)}/threads/search?archived=false&sort_by=last_message_time&sort_order=desc&limit=${Math.max(1, Math.min(100, Number(cfg.settings.channel_policies?.[cid]?.threads_limit ?? cfg.threads_per_channel)))}`,
             { headers },
             timeoutMs,
           );
@@ -764,7 +779,7 @@ export async function runScheduledIndexSync(env, { force = false, syncGuildTree 
         try {
           resp = await fetchWithTimeout(
             fetchImpl,
-            `${apiBase}/channels/${encodeURIComponent(cid)}/threads/archived/public?limit=${cfg.threads_per_channel}${before}`,
+            `${apiBase}/channels/${encodeURIComponent(cid)}/threads/archived/public?limit=${Math.max(1, Math.min(100, Number(cfg.settings.channel_policies?.[cid]?.threads_limit ?? cfg.threads_per_channel)))}${before}`,
             { headers },
             timeoutMs,
           );
