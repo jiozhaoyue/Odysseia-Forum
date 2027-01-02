@@ -735,7 +735,7 @@ export async function runScheduledIndexSync(env, { force = false, syncGuildTree 
         try {
           const searchResp = await fetchWithTimeout(
             fetchImpl,
-            `${apiBase}/channels/${encodeURIComponent(cid)}/threads/search?archived=false&sort_by=last_message_time&sort_order=desc&limit=${Math.max(1, Math.min(100, Number(cfg.settings.channel_policies?.[cid]?.threads_limit ?? cfg.threads_per_channel)))}`,
+            `${apiBase}/channels/${encodeURIComponent(cid)}/threads/search?archived=false&sort_by=last_message_time&sort_order=desc&limit=${Math.max(1, Math.min(25, Number(cfg.settings.channel_policies?.[cid]?.threads_limit ?? cfg.threads_per_channel)))}`,
             { headers },
             timeoutMs,
           );
