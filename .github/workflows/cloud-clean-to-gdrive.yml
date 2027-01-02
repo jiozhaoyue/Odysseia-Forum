@@ -49,6 +49,22 @@ jobs:
               "逆体型", "nsfw", "r18", "涩涩", "调教", "母猪", "淫语", "涩图", "福利", "生理追踪", "生理追蹤"
           )
           SECRET_RE = re.compile(r"(?i)(token|password|secret|authorization|提取码)\s*[:=：]\s*\S+")
+          GITHUB_REPO_RE = re.compile(r"https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)")
+          LICENSE_HINT_RE = re.compile(r"(?i)\b(MIT|Apache-2\.0|GPL-3\.0|AGPL-3\.0|BSD-3-Clause|PolyForm|CC BY-NC|MPL-2\.0)\b")
+          RESEARCH_TOPICS = {
+              "ui-declarative-sdui": (
+                  "sdui", "json-render", "json render", "schema驱动", "schema 驱动",
+                  "声明式ui", "声明式 ui", "组件dsl", "组件 dsl", "adaptivecards", "divkit", "a2ui",
+              ),
+              "ui-fullpage-theme-shell": (
+                  "全页美化", "全局美化", "主题壳", "气泡样式", "聊天框美化",
+                  "自定义css", "自定义 css", "独立前端壳", "整页主题", "酒馆美化",
+              ),
+              "mvu-zod-adoption-history": (
+                  "mvu", "magvarupdate", "zod", "变量状态机", "变量闭环",
+                  "ejs模板", "prompt-template", "正则渲染", "三红", "mvu-beta",
+              ),
+          }
 
           base = os.environ["WORKER_BASE"]
           tok = os.environ["SYNC_SERVICE_TOKEN"]
@@ -98,6 +114,8 @@ jobs:
           manifest = []
           exclusions = []
           excluded = 0
+          topic_hits = collections.Counter()
+          source_counts = collections.Counter()
           for tid, t in sorted(seen.items()):
               cid = str(t.get("channel_id") or "")
               if t.get("is_deleted"):
@@ -113,8 +131,18 @@ jobs:
                   excluded += 1
                   exclusions.append({"channel_id": cid, "thread_id": tid, "decision": "EXCLUDE_POST_NOISE", "reason_code": "EXCL_POST_KEYWORD", "recorded_at": now_iso, "reversible": True})
                   continue
+              gh_repos = sorted({m.group(1).rstrip(".,);:]") for m in GITHUB_REPO_RE.finditer(f"{title} {excerpt}")})
+              lic_hints = sorted({m.group(1) for m in LICENSE_HINT_RE.finditer(f"{title} {excerpt}")})
+              matched_topics = [
+                  topic_id for topic_id, kws in RESEARCH_TOPICS.items()
+                  if any(kw in hay for kw in kws)
+              ]
+              for topic_id in matched_topics:
+                  topic_hits[topic_id] += 1
+              source_avail = "github" if gh_repos else "forum_only"
+              source_counts[source_avail] += 1
               meta = {
-                  "schema_version": "1.0.0",
+                  "schema_version": "1.1.0",
                   "thread_id": tid,
                   "channel_id": cid,
                   "guild_id": str(t.get("guild_id") or ""),
@@ -125,6 +153,10 @@ jobs:
                   "updated_at": t.get("updated_at"),
                   "reaction_count": int(t.get("reaction_count") or 0),
                   "reply_count": int(t.get("reply_count") or 0),
+                  "github_repos": gh_repos,
+                  "license_hints": lic_hints,
+                  "source_availability": source_avail,
+                  "research_topics": matched_topics,
                   "cleaned_at": now_iso,
               }
               by_channel[cid].append(meta)
@@ -151,6 +183,8 @@ jobs:
               "tech_cleaned": len(manifest),
               "excluded_kw": excluded,
               "excluded_total_logged": len(exclusions),
+              "topic_hits": dict(sorted(topic_hits.items())),
+              "source_availability_counts": dict(sorted(source_counts.items())),
               "manifest_sha256_16": hashlib.sha256(manifest_text.encode("utf-8")).hexdigest()[:16],
               "exclusion_sha256_16": hashlib.sha256(excl_text.encode("utf-8")).hexdigest()[:16],
           }
