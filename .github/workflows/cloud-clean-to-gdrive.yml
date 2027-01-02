@@ -34,7 +34,7 @@ jobs:
           WORKER_BASE: "https://odysseia-indexer.jiozhaoyue.workers.dev"
         run: |
           python3 - << 'EOF'
-          import datetime as dt, hashlib, json, os, pathlib, re, urllib.request
+          import collections, datetime as dt, hashlib, json, os, pathlib, re, urllib.request
 
           TECH_CHANNELS = {
               "1240569535472472126", "1134822069222264874", "1134717476505137215",
@@ -53,17 +53,21 @@ jobs:
           base = os.environ["WORKER_BASE"]
           tok = os.environ["SYNC_SERVICE_TOKEN"]
           out_root = pathlib.Path("/tmp/odysseia-clean")
-          (out_root / "threads").mkdir(parents=True, exist_ok=True)
+          (out_root / "channels").mkdir(parents=True, exist_ok=True)
           (out_root / "index").mkdir(parents=True, exist_ok=True)
 
           since = ""
           seen = {}
-          for page in range(30):
+          for _ in range(30):
               body = json.dumps({"since_updated_at": since, "limit": 500, "include_tasks": False}).encode("utf-8")
               req = urllib.request.Request(
                   f"{base}/v1/sync/mirror/pull",
                   data=body,
-                  headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) OdysseiaSync/1.0"},
+                  headers={
+                      "Authorization": f"Bearer {tok}",
+                      "Content-Type": "application/json",
+                      "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) OdysseiaSync/1.0",
+                  },
                   method="POST",
               )
               with urllib.request.urlopen(req, timeout=30) as resp:
@@ -86,6 +90,7 @@ jobs:
               since = last_u
 
           now_iso = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+          by_channel = collections.defaultdict(list)
           manifest = []
           excluded = 0
           for tid, t in sorted(seen.items()):
@@ -114,23 +119,25 @@ jobs:
                   "reply_count": int(t.get("reply_count") or 0),
                   "cleaned_at": now_iso,
               }
-              tdir = out_root / "threads" / cid / tid
-              tdir.mkdir(parents=True, exist_ok=True)
-              payload = json.dumps(meta, ensure_ascii=False, indent=2) + "\n"
-              (tdir / "meta.json").write_text(payload, encoding="utf-8")
+              by_channel[cid].append(meta)
               manifest.append({
                   "channel_id": cid,
                   "thread_id": tid,
-                  "sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16],
+                  "sha256": hashlib.sha256(json.dumps(meta, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16],
                   "updated_at": t.get("updated_at"),
                   "cleaned_at": now_iso,
               })
+
+          for cid, rows in sorted(by_channel.items()):
+              text = "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n"
+              (out_root / "channels" / f"{cid}.jsonl").write_text(text, encoding="utf-8")
 
           manifest_text = "\n".join(json.dumps(m, ensure_ascii=False) for m in manifest) + "\n"
           (out_root / "index" / "manifest.jsonl").write_text(manifest_text, encoding="utf-8")
           summary = {
               "run_at": now_iso,
               "pulled_total": len(seen),
+              "tech_channels_active": len(by_channel),
               "tech_cleaned": len(manifest),
               "excluded": excluded,
               "manifest_sha256_16": hashlib.sha256(manifest_text.encode("utf-8")).hexdigest()[:16],
@@ -139,8 +146,8 @@ jobs:
           print(json.dumps(summary, ensure_ascii=False))
           EOF
 
-      - name: Direct upload to Google Drive (non-destructive, zero local PC)
+      - name: Direct upload to Google Drive (channel-sharded JSONL + manifest, zero local PC)
         run: |
-          rclone copy /tmp/odysseia-clean/threads gd:community/discord/odysseia/threads             --transfers 16 --checkers 32 --drive-skip-gdocs --fast-list
+          rclone copy /tmp/odysseia-clean/channels gd:community/discord/odysseia/channels             --transfers 8 --checkers 16 --drive-skip-gdocs --fast-list
           rclone copy /tmp/odysseia-clean/index gd:community/discord/odysseia/index             --drive-skip-gdocs
           rclone lsl gd:community/discord/odysseia/index/latest-run.json
